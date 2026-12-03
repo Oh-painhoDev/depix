@@ -25,7 +25,7 @@ const TARGETS: Record<SponsorKind, { table: string; column: string; select: stri
   merchant_withdrawal: {
     table: 'merchant_withdrawal', column: 'merchant_withdrawal_id',
     select: `SELECT w.id, w.deposit_address AS address, NULL::text AS fee_address, NULL::bigint AS fee_cents, w.sponsor_txid, w.sponsor_hex,
-               (w.status='awaiting_deposit') AS payable
+               (w.status='awaiting_deposit' AND w.environment='live') AS payable
              FROM merchant_withdrawal w JOIN merchant m ON m.id=w.merchant_id WHERE w.id=$1 AND m.account_id=$2 FOR UPDATE OF w`,
   },
 };
@@ -167,6 +167,7 @@ export class SponsorService implements OnApplicationBootstrap {
       const txid = lwk.Transaction.fromString(hex).txid().toString();
       await c.query(`UPDATE ${table} SET sponsor_txid=$2, sponsor_hex=$3, updated_at=now() WHERE id=$1`, [id, txid, hex]);
       await c.query('UPDATE sponsor_utxo SET spent_at=now(), fee_sats=$2 WHERE outpoint=$1', [r.outpoint, cost]);
+      await c.query("INSERT INTO liquid_transaction(txid,purpose,ref_id) VALUES ($1,'sponsor',$2) ON CONFLICT DO NOTHING", [txid, id]);
       await audit(c, { type: 'account', id: accountId }, `${kind}.sponsor`, id, { txid, operatorCostSats: Number(cost) });
       return { txid, hex, fresh: true };
     });

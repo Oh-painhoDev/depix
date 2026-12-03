@@ -8,7 +8,8 @@
     "dev": "tsx watch --env-file=.env src/main.ts",
     "migrate": "tsx --env-file-if-exists=.env src/migrate.ts",
     "operator": "tsx --env-file-if-exists=.env src/create-operator.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "p2d:sandbox": "tsx --env-file-if-exists=.env src/p2d-sandbox-check.ts"
   },
   "dependencies": {
     "@nestjs/common": "^12.6.3",

@@ -15,7 +15,10 @@ const schema = z.object({
   // Signs the operator's L-BTC that pays withdrawal network fees (ADR-10). Keep only what that needs in it.
   OPERATOR_MNEMONIC: z.string().refine(isMnemonic),
   ESPLORA_URL: z.url().default('https://blockstream.info/liquid/api'),
-  PIX2DEPIX_API_URL: z.url({ protocol: /^https$/ }).default('https://apiv2.pix2depix.com'),
+  P2D_API_URL: z.url({ protocol: /^https$/ }).default('https://apiv2.pix2depix.com'),
+  P2D_TIMEOUT_MS: int(12_000),
+  /** Calls per minute per merchant key, kept under the provider's own limit. */
+  P2D_RATE_LIMIT_PER_MINUTE: int(100),
   SPONSOR_MAX_FEE_SATS: int(500),
   SPONSOR_DAILY_SATS: int(100_000),
   PORT: int(3001),
@@ -38,7 +41,7 @@ export function loadConfig(env: Record<string, string | undefined>) {
     databaseUrl: e.DATABASE_URL, dataKey: e.DATA_KEY, hmacKey: e.HMAC_KEY, webhookSecret: e.WEBHOOK_SECRET,
     depixApiKey: e.DEPIX_API_KEY, depixApiUrl: e.DEPIX_API_URL, webOrigin: e.WEB_ORIGIN, port: e.PORT, trustProxy: e.TRUST_PROXY, logLevel: e.LOG_LEVEL,
     rateLimit: e.RATE_LIMIT_PER_MINUTE, minCents: e.MIN_CENTS, maxCents: e.MAX_CENTS, dailyCents: e.DAILY_CENTS,
-    hourlyLimit: e.HOURLY_OPERATION_LIMIT, operatorMnemonic: e.OPERATOR_MNEMONIC, esploraUrl: e.ESPLORA_URL, pix2depixUrl: e.PIX2DEPIX_API_URL,
+    hourlyLimit: e.HOURLY_OPERATION_LIMIT, operatorMnemonic: e.OPERATOR_MNEMONIC, esploraUrl: e.ESPLORA_URL, pix2depixUrl: e.P2D_API_URL, p2dTimeoutMs: e.P2D_TIMEOUT_MS, p2dRatePerMinute: e.P2D_RATE_LIMIT_PER_MINUTE,
     sponsorMaxFeeSats: e.SPONSOR_MAX_FEE_SATS, sponsorDailySats: e.SPONSOR_DAILY_SATS, reconcileSeconds: e.RECONCILE_SECONDS,
   };
 }

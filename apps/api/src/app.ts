@@ -14,7 +14,10 @@ import { OperationController, OperationService } from './operations.js';
 import type { PixProvider } from './provider.js';
 import { Reconciler } from './reconciler.js';
 import { SponsorController, SponsorService } from './sponsor.js';
-import { MerchantController, MerchantService, MerchantWebhookController } from './merchant.js';
+import { MerchantController, MerchantService } from './merchant.js';
+import { P2dEventService, P2dWebhookController } from './p2d-events.js';
+import { AdminP2dController } from './admin-p2d.js';
+import { LiquidChain } from './liquid-chain.js';
 import { Pix2DepixClient, type Pix2DepixFactory } from './pix2depix.js';
 import { CONFIG, DB, PIX2DEPIX, PROVIDER } from './tokens.js';
 import { WebhookController } from './webhooks.js';
@@ -35,7 +38,7 @@ class AppModule implements OnApplicationShutdown {
     return {
       module: AppModule,
       imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: config.rateLimit }])],
-      controllers: [HealthController, AuthController, OperationController, SponsorController, MerchantController, MerchantWebhookController, WebhookController, AdminController],
+      controllers: [HealthController, AuthController, OperationController, SponsorController, MerchantController, P2dWebhookController, WebhookController, AdminController, AdminP2dController],
       providers: [
         { provide: DB, useValue: db },
         { provide: CONFIG, useValue: config },
@@ -43,7 +46,7 @@ class AppModule implements OnApplicationShutdown {
         { provide: PROVIDER, useValue: provider },
         { provide: PIX2DEPIX, useValue: pix2depix },
         { provide: APP_GUARD, useClass: ThrottlerGuard },
-        OperationService, Reconciler, SponsorService, MerchantService, SessionGuard, OperatorGuard,
+        OperationService, Reconciler, SponsorService, MerchantService, P2dEventService, LiquidChain, SessionGuard, OperatorGuard,
       ],
     };
   }
@@ -54,7 +57,7 @@ const ORDER = ['debug', 'log', 'warn', 'error', 'fatal'] as const;
 export async function createApp(
   config: Config,
   provider: PixProvider = new DepixAppProvider(config.depixApiUrl, config.depixApiKey),
-  pix2depix: Pix2DepixFactory = (key) => new Pix2DepixClient(config.pix2depixUrl, key),
+  pix2depix: Pix2DepixFactory = (key) => new Pix2DepixClient(config.pix2depixUrl, key, { timeoutMs: config.p2dTimeoutMs, ratePerMinute: config.p2dRatePerMinute }),
 ) {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(config, provider, pix2depix), {
     logger: new ConsoleLogger({ json: true, logLevels: ORDER.slice(ORDER.indexOf(config.logLevel)) }), abortOnError: false, rawBody: true,

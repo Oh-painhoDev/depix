@@ -34,6 +34,9 @@ export class FakeEsplora {
   txs = new Map<string, string>();
   broadcast: string[] = [];
   failBroadcast = false;
+  /** Answers GET /tx/:txid/status. */
+  txStatus = new Map<string, { confirmed: boolean; block_height?: number }>();
+  get tipHeight(): number { return this.tip.height; }
   private server?: Server;
   private tip = JSON.parse(readFileSync(new URL('./fixtures/liquid-tip.json', import.meta.url), 'utf8'));
 
@@ -48,6 +51,8 @@ export class FakeEsplora {
           return r.end(L.Transaction.fromString(body).txid().toString());
         }
         if (/^\/address\/[^/]+\/utxo$/.test(u)) return r.end(JSON.stringify(this.utxos));
+        const status = /^\/tx\/([0-9a-f]{64})\/status$/.exec(u);
+        if (status) return this.txStatus.has(status[1]) ? r.end(JSON.stringify(this.txStatus.get(status[1]))) : r.writeHead(404).end('Transaction not found');
         const tx = /^\/tx\/([0-9a-f]{64})\/hex$/.exec(u);
         if (tx) return this.txs.has(tx[1]) ? r.end(this.txs.get(tx[1])) : r.writeHead(404).end();
         r.end(u === '/blocks/tip/height' ? String(this.tip.height)

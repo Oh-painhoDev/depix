@@ -1,4 +1,4 @@
-import { Body, CanActivate, Controller, ExecutionContext, Get, Inject, Injectable, Param, Post, Query, Req, SetMetadata, UseGuards } from '@nestjs/common';
+import { Body, CanActivate, Controller, ExecutionContext, Get, Inject, Injectable, Logger, Param, Post, Query, Req, SetMetadata, UseGuards } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import type pg from 'pg';
@@ -12,7 +12,7 @@ import { Reconciler } from './reconciler.js';
 import { DB } from './tokens.js';
 
 type OperatorRequest = Request & { operator: { id: string; role: string } };
-const Roles = (...roles: string[]) => SetMetadata('roles', roles);
+export const Roles = (...roles: string[]) => SetMetadata('roles', roles);
 
 @Injectable()
 export class OperatorGuard implements CanActivate {
@@ -39,8 +39,16 @@ export class AdminController {
       'SELECT * FROM operation WHERE ($1::text IS NULL OR status=$1) ORDER BY created_at DESC LIMIT 100', [status || null]);
     return rows.map((o) => ({
       ...view(o), accountId: o.account_id, providerStatus: o.provider_status,
-      taxIdMasked: this.crypto.decrypt(o.tax_id_enc).replace(/.(?=.{2})/g, '*'),
+      taxIdMasked: this.masked(o.id, o.tax_id_enc),
     }));
+  }
+
+  /** A row that cannot be decrypted (for example after a DATA_KEY change) is reported, not allowed to break the list. */
+  private masked(id: string, enc: Buffer) {
+    try { return this.crypto.decrypt(enc).replace(/.(?=.{2})/g, '*'); } catch {
+      new Logger('admin').error(`operation ${id}: tax id cannot be decrypted with the current DATA_KEY`);
+      return 'ilegível';
+    }
   }
 
   @Get('operations/:id/events')

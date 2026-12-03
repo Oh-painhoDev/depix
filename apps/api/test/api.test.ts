@@ -249,6 +249,12 @@ describe('RF-09 panel and RF-10 audit', () => {
     expect(JSON.stringify(r.body)).not.toContain(CPF);
     expect(r.body[0].taxIdMasked).toBe('*********25');
   });
+  test('one unreadable row does not break the list', async () => {
+    const { body } = await deposit(await login());
+    await db.query('UPDATE operation SET tax_id_enc=$2 WHERE id=$1', [body.id, Buffer.from('not-encrypted-with-this-key')]);
+    const r = await http().get('/v1/admin/operations').set(as(await opToken('support'))).expect(200);
+    expect(r.body.find((o: any) => o.id === body.id).taxIdMasked).toBe('ilegível');
+  });
   test('a user session does not open the panel', async () => { await http().get('/v1/admin/operations').set(as(await login())).expect(401); });
   test('only the auditor reads the whole trail', async () => {
     await http().get('/v1/admin/audit').set(as(await opToken('operator'))).expect(403);
