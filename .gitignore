@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.next/
+out/
+.env
+*.tsbuildinfo
+*.log
+next-env.d.ts
+apps/web/nginx.conf
+*.zip

@@ -1,0 +1,95 @@
+import { createHmac } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { DepixAppProvider, verifyDepixSignature } from '../src/depixapp.js';
+import { ProviderRejected } from '../src/provider.js';
+import { canTransition, mapStatus } from '../src/status.js';
+
+// A local server that answers as documented at depixapp.com/docs. Nothing here reaches the real service.
+let server: Server, api: DepixAppProvider, reply: { status: number; body: unknown }, seen: any;
+beforeAll(async () => {
+  server = createServer((q, r) => {
+    let raw = '';
+    q.on('data', (d) => (raw += d)).on('end', () => {
+      seen = { method: q.method, url: q.url, headers: q.headers, body: raw && JSON.parse(raw) };
+      r.writeHead(reply.status, { 'content-type': 'application/json' }).end(JSON.stringify(reply.body));
+    });
+  }).listen(0, '127.0.0.1');
+  await new Promise((ok) => server.once('listening', ok));
+  api = new DepixAppProvider(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, 'sk_live_example');
+});
+afterAll(() => { server.close(); });
+beforeEach(() => { seen = undefined; });
+
+const deposit = () => api.createDeposit({ reference: 'op-1-reference', amountCents: 5000, taxId: '52998224725', address: 'lq1x' });
+const withdraw = () => api.createWithdrawal({ reference: 'op-2-reference', amountCents: 10000, taxId: '52998224725', pixKey: 'a@b.com', refundAddress: 'lq1r' });
+const error = (status: number, code: string) => { reply = { status, body: { response: { errorMessage: 'texto' }, error: { code } } }; };
+const quote = {
+  withdrawalId: 'wd-1', depositAddress: 'lq1address', depositAmountInCents: 9900, payoutAmountInCents: 9800,
+  totalDepositAmountInCents: 10000, fee_cents: 100, fee_address: 'ex1fee',
+};
+
+describe('requests', () => {
+  test('a deposit carries the key, the idempotency key and the documented fields', async () => {
+    reply = { status: 200, body: { response: { qrCopyPaste: '00020126', id: 'qr-id-1' } } };
+    expect(await deposit()).toEqual({ id: 'qr-id-1', pixCode: '00020126' });
+    expect(seen).toMatchObject({ method: 'POST', url: '/api/deposit', body: { amountInCents: 5000, depixAddress: 'lq1x', payer_tax_number: '52998224725' } });
+    expect(seen.headers).toMatchObject({ authorization: 'Bearer sk_live_example', 'idempotency-key': 'op-1-reference' });
+  });
+  test('a withdrawal returns the mandatory fee output', async () => {
+    reply = { status: 200, body: { response: quote } };
+    expect(await withdraw()).toEqual({
+      id: 'wd-1', address: quote.depositAddress, payoutCents: 9800, depositCents: 9900, feeCents: 100, feeAddress: quote.fee_address,
+    });
+    expect(seen.body).toEqual({ pixKey: 'a@b.com', depositAmountInCents: 10000, taxNumber: '52998224725', refundAddress: 'lq1r' });
+  });
+  test.each([{ totalDepositAmountInCents: 10500 }, { fee_cents: 900 }, { fee_address: undefined }, { depositAddress: '' }])(
+    'a quote that does not add up is refused: %o', async (over) => {
+      reply = { status: 200, body: { response: { ...quote, ...over } } };
+      await expect(withdraw()).rejects.toThrow('invalid provider answer');
+    });
+});
+
+describe('status', () => {
+  test('reads a deposit', async () => {
+    reply = { status: 200, body: { id: 'x', status: 'approved' } };
+    expect(await api.getStatus('deposit', 'qr/1')).toBe('approved');
+    expect(seen.url).toBe('/api/deposits/qr%2F1');
+  });
+  test('reads a withdrawal', async () => {
+    reply = { status: 200, body: { status: 'sent' } };
+    expect(await api.getStatus('withdrawal', 'wd-1')).toBe('sent');
+    expect(seen.url).toBe('/api/withdrawals/wd-1');
+  });
+  test('"error" is not final, because money may still move', () => {
+    for (const kind of ['deposit', 'withdrawal'] as const) expect(canTransition(mapStatus(kind, 'error')!, 'completed')).toBe(true);
+  });
+  test('maps the states only DePix App has', () => {
+    expect(mapStatus('deposit', 'pending_pix2fa')).toBe('review');
+    expect(mapStatus('withdrawal', 'cancelled')).toBe('canceled');
+    expect(mapStatus('withdrawal', 'expired')).toBe('expired');
+  });
+});
+
+describe('errors', () => {
+  test.each([[429, 'payer_velocity_limit'], [400, 'provider_refused'], [400, 'amount_out_of_range']])('%i %s is told to the user', async (s, code) => {
+    error(s, code);
+    await expect(deposit()).rejects.toSatisfy((e) => e instanceof ProviderRejected && e.message === code);
+  });
+  test.each([[401, 'invalid_api_key'], [403, 'insufficient_scope'], [400, 'key_limit_exceeded'], [400, 'account_limit_exceeded'], [429, 'rate_limited'], [503, 'service_unavailable']])(
+    '%i %s belongs to the operator, so the user only sees unavailable', async (s, code) => {
+      error(s, code);
+      await expect(deposit()).rejects.toSatisfy((e) => !(e instanceof ProviderRejected) && e.message.includes(code));
+    });
+});
+
+describe('webhook signature', () => {
+  const now = 1_800_000_000, raw = Buffer.from('{"event":"deposit.approved"}'), secret = 'whsec_example_example';
+  const header = (t: number, s = secret) => `t=${t},v1=${createHmac('sha256', s).update(`${t}.`).update(raw).digest('hex')}`;
+  test('accepts a valid one', () => expect(verifyDepixSignature(header(now), raw, secret, now)).toBe(true));
+  test('refuses another secret', () => expect(verifyDepixSignature(header(now, 'other'), raw, secret, now)).toBe(false));
+  test('refuses another body', () => expect(verifyDepixSignature(header(now), Buffer.from('{}'), secret, now)).toBe(false));
+  test('refuses an old one', () => expect(verifyDepixSignature(header(now - 301), raw, secret, now)).toBe(false));
+  test.each(['', 'x', 't=1', 'v1=aa'])('refuses malformed %j', (h) => expect(verifyDepixSignature(h, raw, secret, now)).toBe(false));
+});

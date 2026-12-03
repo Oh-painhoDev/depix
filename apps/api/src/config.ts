@@ -1,0 +1,45 @@
+import * as lwk from 'lwk_node';
+import { z } from 'zod';
+
+const isMnemonic = (v: string) => { try { new lwk.Mnemonic(v); return true; } catch { return false; } };
+
+const int = (d: number) => z.coerce.number().int().positive().default(d);
+const schema = z.object({
+  DATABASE_URL: z.string().min(1),
+  DATA_KEY: z.string().regex(/^[0-9a-f]{64}$/),
+  HMAC_KEY: z.string().regex(/^[0-9a-f]{64}$/),
+  WEBHOOK_SECRET: z.string().min(16),
+  DEPIX_API_KEY: z.string().regex(/^sk_live_[0-9A-Za-z_]+$/),
+  DEPIX_API_URL: z.url({ protocol: /^https$/ }).default('https://api.depixapp.com'),
+  WEB_ORIGIN: z.url({ protocol: /^https$/ }),
+  // Signs the operator's L-BTC that pays withdrawal network fees (ADR-10). Keep only what that needs in it.
+  OPERATOR_MNEMONIC: z.string().refine(isMnemonic),
+  ESPLORA_URL: z.url().default('https://blockstream.info/liquid/api'),
+  PIX2DEPIX_API_URL: z.url({ protocol: /^https$/ }).default('https://apiv2.pix2depix.com'),
+  SPONSOR_MAX_FEE_SATS: int(500),
+  SPONSOR_DAILY_SATS: int(100_000),
+  PORT: int(3001),
+  TRUST_PROXY: z.coerce.number().int().min(0).default(0),
+  LOG_LEVEL: z.enum(['debug', 'log', 'warn', 'error', 'fatal']).default('log'),
+  RATE_LIMIT_PER_MINUTE: int(120),
+  MIN_CENTS: int(500),
+  MAX_CENTS: int(600_000),
+  DAILY_CENTS: int(600_000),
+  HOURLY_OPERATION_LIMIT: int(10),
+  RECONCILE_SECONDS: int(60),
+});
+
+export function loadConfig(env: Record<string, string | undefined>) {
+  const parsed = schema.safeParse(env);
+  // Only field names: values may be secrets.
+  if (!parsed.success) throw new Error(`Invalid configuration: ${parsed.error.issues.map((i) => i.path.join('.')).join(', ')}`);
+  const e = parsed.data;
+  return {
+    databaseUrl: e.DATABASE_URL, dataKey: e.DATA_KEY, hmacKey: e.HMAC_KEY, webhookSecret: e.WEBHOOK_SECRET,
+    depixApiKey: e.DEPIX_API_KEY, depixApiUrl: e.DEPIX_API_URL, webOrigin: e.WEB_ORIGIN, port: e.PORT, trustProxy: e.TRUST_PROXY, logLevel: e.LOG_LEVEL,
+    rateLimit: e.RATE_LIMIT_PER_MINUTE, minCents: e.MIN_CENTS, maxCents: e.MAX_CENTS, dailyCents: e.DAILY_CENTS,
+    hourlyLimit: e.HOURLY_OPERATION_LIMIT, operatorMnemonic: e.OPERATOR_MNEMONIC, esploraUrl: e.ESPLORA_URL, pix2depixUrl: e.PIX2DEPIX_API_URL,
+    sponsorMaxFeeSats: e.SPONSOR_MAX_FEE_SATS, sponsorDailySats: e.SPONSOR_DAILY_SATS, reconcileSeconds: e.RECONCILE_SECONDS,
+  };
+}
+export type Config = ReturnType<typeof loadConfig>;

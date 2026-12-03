@@ -1,0 +1,253 @@
+openapi: 3.1.0
+info: { title: DePix Wallet API, version: 0.1.0 }
+servers: [{ url: "https://api.seudominio" }]
+security: [{ session: [] }]
+paths:
+  /health:
+    get: { security: [], responses: { "200": { description: API e banco disponíveis } } }
+  /v1/auth/challenge:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [publicKey], properties: { publicKey: { type: string, pattern: "^[0-9a-f]{64}$" } } } } }
+      responses:
+        "201": { description: Desafio, content: { application/json: { schema: { type: object, properties: { nonce: { type: string }, message: { type: string } } } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+  /v1/auth/session:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [publicKey, nonce, signature], properties: { publicKey: { type: string }, nonce: { type: string }, signature: { type: string, description: Ed25519 em hexadecimal } } } } }
+      responses:
+        "201": { description: Sessão de 1 hora, content: { application/json: { schema: { type: object, properties: { token: { type: string }, expiresAt: { type: string, format: date-time } } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+    delete: { responses: { "204": { description: Encerrada } } }
+  /v1/deposits:
+    post:
+      parameters: [{ $ref: "#/components/parameters/Idempotency" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [amountCents, taxId, address], properties: { amountCents: { type: integer }, taxId: { type: string }, address: { type: string } } } } }
+      responses: &created
+        "201": { description: Operação, content: { application/json: { schema: { $ref: "#/components/schemas/Operation" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/withdrawals:
+    post:
+      parameters: [{ $ref: "#/components/parameters/Idempotency" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [amountCents, taxId, pixKey], properties: { amountCents: { type: integer }, taxId: { type: string }, pixKey: { type: string }, refundAddress: { type: string } } } } }
+      responses: *created
+  /v1/withdrawals/{id}/sponsor/reserve:
+    post:
+      description: Reserva uma moeda explícita de L-BTC do operador para pagar a taxa da rede deste saque, por 15 minutos.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "201": { description: Moeda, content: { application/json: { schema: { type: object, properties: { txid: { type: string }, vout: { type: integer }, value: { type: integer }, txHex: { type: string }, changeAddress: { type: string }, maxFeeSats: { type: integer } } } } } }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/withdrawals/{id}/sponsor:
+    post:
+      description: Confere, co-assina e transmite. Um novo pedido devolve a mesma transação.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [pset], properties: { pset: { type: string, description: PSET em base64, assinado pelo usuário } } } } } }
+      responses:
+        "201": { description: Transação, content: { application/json: { schema: { type: object, properties: { txid: { type: string }, hex: { type: string }, broadcast: { type: boolean } } } } } }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/operations:
+    get:
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: before, in: query, description: Id da última operação da página anterior, schema: { type: string, format: uuid } }
+      responses: { "200": { description: Lista, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Operation" } } } } } }
+  /v1/operations/{id}:
+    get:
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Operação }, "404": { $ref: "#/components/responses/Problem" } }
+  /v1/webhooks/depixapp:
+    post:
+      security: [{ depixSignature: [] }]
+      responses: { "200": { description: Recebido }, "401": { $ref: "#/components/responses/Problem" } }
+  /v1/merchant:
+    get:
+      description: Situação da área do comerciante.
+      responses: { "200": { description: Comerciante, content: { application/json: { schema: { $ref: "#/components/schemas/Merchant" } } } } }
+    delete:
+      description: Desconecta e apaga a chave; o histórico continua.
+      responses: { "204": { description: Desconectado } }
+  /v1/merchant/connect:
+    post:
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [apiKey], properties: { apiKey: { type: string, pattern: "^p2d_live_" }, webhookSecret: { type: string } } } } } }
+      responses:
+        "201": { description: Conectado, content: { application/json: { schema: { $ref: "#/components/schemas/Merchant" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/merchant/charges:
+    post:
+      parameters: [{ $ref: "#/components/parameters/Idempotency" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [amountCents, payerTaxId], properties: { amountCents: { type: integer, minimum: 1000, maximum: 500000 }, payerTaxId: { type: string }, description: { type: string, maxLength: 200 } } } } } }
+      responses: &merchantCreated
+        "201": { description: Criada, content: { application/json: { schema: { $ref: "#/components/schemas/MerchantCharge" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    get:
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: before, in: query, schema: { type: string, format: uuid } }
+      responses: { "200": { description: Lista, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/MerchantCharge" } } } } } }
+  /v1/merchant/charges/{id}:
+    get:
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Cobrança }, "404": { $ref: "#/components/responses/Problem" } }
+  /v1/merchant/charges/{id}/cancel:
+    post:
+      description: Só antes do pagamento. O QR continua pagável no banco.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "201": { description: Cancelada }, "422": { $ref: "#/components/responses/Problem" } }
+  /v1/merchant/withdrawals/quote:
+    get:
+      parameters: [{ name: amountCents, in: query, required: true, schema: { type: integer, minimum: 1000, maximum: 600000 } }]
+      responses: { "200": { description: Cotação, content: { application/json: { schema: { type: object, properties: { depixCents: { type: integer }, payoutCents: { type: integer }, feeCents: { type: integer } } } } } } }
+  /v1/merchant/withdrawals:
+    post:
+      parameters: [{ $ref: "#/components/parameters/Idempotency" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [amountCents, pixKeyType, pixKey, payeeTaxId], properties: { amountCents: { type: integer, minimum: 1000, maximum: 600000 }, pixKeyType: { enum: [cpf, cnpj, email, telefone, aleatoria] }, pixKey: { type: string }, payeeTaxId: { type: string } } } } } }
+      responses:
+        "201": { description: Criado, content: { application/json: { schema: { $ref: "#/components/schemas/MerchantWithdrawal" } } } }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    get:
+      responses: { "200": { description: Lista, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/MerchantWithdrawal" } } } } } }
+  /v1/merchant/withdrawals/{id}:
+    get:
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Saque }, "404": { $ref: "#/components/responses/Problem" } }
+  /v1/merchant/withdrawals/{id}/sponsor/reserve:
+    post:
+      description: Como em /v1/withdrawals/{id}/sponsor/reserve, para o saque do comerciante.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "201": { description: Moeda reservada }, "409": { $ref: "#/components/responses/Problem" }, "503": { $ref: "#/components/responses/Problem" } }
+  /v1/merchant/withdrawals/{id}/sponsor:
+    post:
+      description: Confere (saída para o endereço do saque), co-assina e transmite. Um novo pedido devolve a mesma transação.
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [pset], properties: { pset: { type: string } } } } } }
+      responses: { "201": { description: Transação }, "422": { $ref: "#/components/responses/Problem" } }
+  /v1/webhooks/pix2depix/{merchantId}:
+    post:
+      security: [{ p2dSignature: [] }]
+      parameters: [{ name: merchantId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { "200": { description: Recebido }, "401": { $ref: "#/components/responses/Problem" } }
+  /v1/admin/operations:
+    get:
+      security: [{ operator: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+      responses: { "200": { description: "Até 100, com CPF/CNPJ mascarado" } }
+  /v1/admin/operations/{id}/events:
+    get:
+      security: [{ operator: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: Trilha } }
+  /v1/admin/accounts/{id}/status:
+    post:
+      description: Papel operator.
+      security: [{ operator: [] }]
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [status, reason], properties: { status: { enum: [active, blocked] }, reason: { type: string, minLength: 5 } } } } }
+      responses: { "201": { description: Alterada }, "403": { $ref: "#/components/responses/Problem" } }
+  /v1/admin/reconcile:
+    post:
+      description: Papel operator.
+      security: [{ operator: [] }]
+      responses: { "201": { description: Quantidade verificada e alterada } }
+  /v1/admin/audit:
+    get:
+      description: Papel auditor.
+      security: [{ operator: [] }]
+      responses: { "200": { description: Últimos 200 registros } }
+components:
+  securitySchemes:
+    session: { type: http, scheme: bearer }
+    operator: { type: http, scheme: bearer }
+    depixSignature: { type: apiKey, in: header, name: X-DePix-Signature }
+    p2dSignature: { type: apiKey, in: header, name: X-P2D-Signature, description: "v1=<HMAC-SHA256 de timestamp.corpo>, com X-P2D-Timestamp" }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    Idempotency: { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 100 } }
+  responses:
+    Problem:
+      description: RFC 7807
+      content: { application/problem+json: { schema: { type: object, properties: { type: { type: string }, title: { type: string }, status: { type: integer }, code: { type: string } } } } }
+  schemas:
+    Operation:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { enum: [deposit, withdrawal] }
+        status: { enum: [creating, pending, processing, review, completed, failed, expired, canceled, refunded] }
+        amountCents: { type: integer }
+        payoutCents: { type: [integer, "null"] }
+        depositCents: { type: [integer, "null"], description: O que a carteira envia a liquidAddress }
+        feeCents: { type: [integer, "null"], description: Segunda saída explícita na mesma transação }
+        feeAddress: { type: [string, "null"] }
+        sponsorTxid: { type: [string, "null"], description: Transação que pagou o saque }
+        liquidAddress: { type: [string, "null"] }
+        pixCode: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+    Merchant:
+      type: object
+      properties:
+        connected: { type: boolean }
+        id: { type: string, format: uuid }
+        planName: { type: string }
+        feeBps: { type: integer }
+        feeFixedCents: { type: integer }
+        settlementDelayHours: { type: integer }
+        webhookConfigured: { type: boolean }
+    MerchantCharge:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        status: { enum: [creating, created, awaiting_payment, paid_pending_settlement, settled, expired, canceled, failed, refunded] }
+        amountCents: { type: integer }
+        feeCents: { type: [integer, "null"] }
+        netCents: { type: [integer, "null"] }
+        description: { type: [string, "null"] }
+        payerTaxMasked: { type: [string, "null"] }
+        qrCode: { type: [string, "null"], description: Só enquanto aguarda pagamento }
+        expiresAt: { type: [string, "null"], format: date-time }
+        settlementEstimatedAt: { type: [string, "null"], format: date-time }
+        settledAt: { type: [string, "null"], format: date-time }
+        blockchainTxid: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+    MerchantWithdrawal:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        status: { enum: [creating, awaiting_deposit, processing, paid, failed] }
+        amountCents: { type: integer, description: Pix pedido }
+        depixCents: { type: [integer, "null"], description: Valor exato a enviar }
+        feeCents: { type: [integer, "null"] }
+        payoutCents: { type: [integer, "null"] }
+        depositAddress: { type: [string, "null"] }
+        pixKeyType: { type: string }
+        payeeTaxMasked: { type: [string, "null"] }
+        endToEndId: { type: [string, "null"] }
+        sponsorTxid: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }

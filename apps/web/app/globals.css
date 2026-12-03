@@ -1,0 +1,21 @@
+:root { --bg: #f5f7f4; --card: #fff; --ink: #14201c; --soft: #52635c; --line: #cfd9d3; --brand: #0f5c4a; --on-brand: #fff; --bad: #a3221b; --warn: #fbe9b7; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0e1513; --card: #17211e; --ink: #e8f0ec; --soft: #a3b5ad; --line: #34443e; --brand: #5fd0ae; --on-brand: #06231b; --bad: #ff9a92; --warn: #4a3c0d; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 34rem; margin: 0 auto; padding: 1.25rem 1rem 4rem; }
+main.wide, .wide { max-width: none; }
+h1 { font-size: 1.4rem; margin: 0 0 .75rem; } h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; margin-bottom: 1rem; }
+.total { font-size: 2.2rem; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; line-height: 1.2; }
+.soft { color: var(--soft); font-size: .9rem; } .bad { color: var(--bad); }
+label { display: block; margin-bottom: .75rem; font-weight: 550; }
+input, textarea, select { display: block; width: 100%; margin-top: .25rem; padding: .65rem; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+button { font: inherit; font-weight: 600; min-height: 44px; padding: .5rem 1rem; border-radius: 8px; border: 1px solid var(--brand); background: var(--brand); color: var(--on-brand); cursor: pointer; }
+button.alt { background: transparent; color: var(--brand); } button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; } .grid { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+ol.words { columns: 2; padding-left: 1.75rem; font-weight: 600; }
+code { display: block; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .6rem; font-size: .85rem; }
+ul.list { list-style: none; margin: 0; padding: 0; } ul.list li { border-top: 1px solid var(--line); padding: .6rem 0; display: flex; justify-content: space-between; gap: .75rem; }
+ul.list button { min-height: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; text-decoration: underline; }
+.scroll { overflow-x: auto; } table { border-collapse: collapse; font-size: .85rem; } td, th { border-bottom: 1px solid var(--line); padding: .4rem .6rem; text-align: left; white-space: nowrap; }

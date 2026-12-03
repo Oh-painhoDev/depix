@@ -1,0 +1,30 @@
+# Production. Put an https proxy in front of both services; neither serves TLS itself.
+services:
+  db:
+    image: postgres:17
+    environment: { POSTGRES_PASSWORD: "${DB_PASSWORD:?}", POSTGRES_DB: depix }
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres"], interval: 5s, retries: 10 }
+    restart: unless-stopped
+  api:
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: "postgres://postgres:${DB_PASSWORD}@db:5432/depix"
+      DATA_KEY: "${DATA_KEY:?}"
+      HMAC_KEY: "${HMAC_KEY:?}"
+      WEBHOOK_SECRET: "${WEBHOOK_SECRET:?}"
+      DEPIX_API_KEY: "${DEPIX_API_KEY:?}"
+      OPERATOR_MNEMONIC: "${OPERATOR_MNEMONIC:?}"
+      WEB_ORIGIN: "${WEB_ORIGIN:?}"
+      TRUST_PROXY: "1"
+    ports: ["127.0.0.1:3001:3001"]
+    restart: unless-stopped
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args: { NEXT_PUBLIC_API_URL: "${API_URL:?}" }
+    ports: ["127.0.0.1:3000:80"]
+    restart: unless-stopped
+volumes: { db: {} }

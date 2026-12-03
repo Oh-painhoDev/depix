@@ -1,0 +1,30 @@
+// Next inlines scripts in the exported pages; allow exactly those by hash instead of 'unsafe-inline'.
+import { createHash } from 'node:crypto';
+import { globSync, readFileSync, writeFileSync } from 'node:fs';
+
+const hashes = new Set();
+for (const f of globSync('out/**/*.html'))
+  for (const m of readFileSync(f, 'utf8').matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g))
+    hashes.add(`'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`);
+const required = (name) => {
+  const v = process.env[name];
+  if (!v || !v.startsWith('https://')) throw new Error(`${name} must be an https URL`);
+  return new URL(v).origin;
+};
+const api = required('NEXT_PUBLIC_API_URL');
+const esplora = new URL(process.env.NEXT_PUBLIC_ESPLORA_URL || 'https://blockstream.info/liquid/api').origin;
+const csp = [
+  "default-src 'none'", `script-src 'self' 'wasm-unsafe-eval' ${[...hashes].join(' ')}`, "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:", "font-src 'self'", "manifest-src 'self'", `connect-src 'self' ${api} ${esplora}`,
+  "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+].join('; ');
+writeFileSync('nginx.conf', `server {
+  listen 80;
+  root /usr/share/nginx/html;
+  location / { try_files $uri $uri/ =404; }
+  add_header Content-Security-Policy "${csp}" always;
+  add_header X-Content-Type-Options nosniff always;
+  add_header Referrer-Policy no-referrer always;
+  add_header Strict-Transport-Security "max-age=31536000" always;
+}
+`);

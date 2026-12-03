@@ -1,0 +1,68 @@
+import 'reflect-metadata';
+import { ConsoleLogger, Controller, DynamicModule, Get, Inject, Module, OnApplicationShutdown } from '@nestjs/common';
+import { APP_GUARD, NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import pg from 'pg';
+import { AdminController, OperatorGuard } from './admin.js';
+import { AuthController, SessionGuard } from './auth.js';
+import type { Config } from './config.js';
+import { Crypto } from './crypto.js';
+import { DepixAppProvider } from './depixapp.js';
+import { ProblemFilter } from './http.js';
+import { OperationController, OperationService } from './operations.js';
+import type { PixProvider } from './provider.js';
+import { Reconciler } from './reconciler.js';
+import { SponsorController, SponsorService } from './sponsor.js';
+import { MerchantController, MerchantService, MerchantWebhookController } from './merchant.js';
+import { Pix2DepixClient, type Pix2DepixFactory } from './pix2depix.js';
+import { CONFIG, DB, PIX2DEPIX, PROVIDER } from './tokens.js';
+import { WebhookController } from './webhooks.js';
+
+@Controller('health')
+class HealthController {
+  constructor(@Inject(DB) private db: pg.Pool) {}
+  @Get() async get() { await this.db.query('SELECT 1'); return { status: 'ok' }; }
+}
+
+@Module({})
+class AppModule implements OnApplicationShutdown {
+  constructor(@Inject(DB) private db: pg.Pool) {}
+  async onApplicationShutdown() { await this.db.end(); }
+
+  static forRoot(config: Config, provider: PixProvider, pix2depix: Pix2DepixFactory): DynamicModule {
+    const db = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
+    return {
+      module: AppModule,
+      imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: config.rateLimit }])],
+      controllers: [HealthController, AuthController, OperationController, SponsorController, MerchantController, MerchantWebhookController, WebhookController, AdminController],
+      providers: [
+        { provide: DB, useValue: db },
+        { provide: CONFIG, useValue: config },
+        { provide: Crypto, useValue: new Crypto(config.dataKey, config.hmacKey) },
+        { provide: PROVIDER, useValue: provider },
+        { provide: PIX2DEPIX, useValue: pix2depix },
+        { provide: APP_GUARD, useClass: ThrottlerGuard },
+        OperationService, Reconciler, SponsorService, MerchantService, SessionGuard, OperatorGuard,
+      ],
+    };
+  }
+}
+
+const ORDER = ['debug', 'log', 'warn', 'error', 'fatal'] as const;
+
+export async function createApp(
+  config: Config,
+  provider: PixProvider = new DepixAppProvider(config.depixApiUrl, config.depixApiKey),
+  pix2depix: Pix2DepixFactory = (key) => new Pix2DepixClient(config.pix2depixUrl, key),
+) {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(config, provider, pix2depix), {
+    logger: new ConsoleLogger({ json: true, logLevels: ORDER.slice(ORDER.indexOf(config.logLevel)) }), abortOnError: false, rawBody: true,
+  });
+  app.set('trust proxy', config.trustProxy);
+  app.disable('x-powered-by');
+  app.enableCors({ origin: config.webOrigin, methods: ['GET', 'POST', 'DELETE'], allowedHeaders: ['authorization', 'content-type', 'idempotency-key'] });
+  app.useGlobalFilters(new ProblemFilter());
+  app.enableShutdownHooks();
+  return app;
+}
