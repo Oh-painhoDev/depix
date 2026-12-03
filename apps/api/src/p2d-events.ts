@@ -1,5 +1,6 @@
 import { Body, Controller, Headers, HttpCode, Inject, Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown, Param, Post, Req, type RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
+import { SkipThrottle } from '@nestjs/throttler';
 import type pg from 'pg';
 import { z } from 'zod';
 import { Crypto } from './crypto.js';
@@ -132,6 +133,8 @@ export class P2dEventService implements OnApplicationBootstrap, OnApplicationShu
   }
 }
 
+// Signed by the provider and sent in bursts from a few IPs: the per-IP limit would drop them (the signature is the guard).
+@SkipThrottle()
 @Controller('v1/webhooks/pix2depix')
 export class P2dWebhookController {
   constructor(@Inject(P2dEventService) private events: P2dEventService) {}

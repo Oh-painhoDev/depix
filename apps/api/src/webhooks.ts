@@ -1,5 +1,6 @@
 import { Body, Controller, Headers, HttpCode, Inject, Post, Req, type RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
+import { SkipThrottle } from '@nestjs/throttler';
 import type pg from 'pg';
 import { z } from 'zod';
 import type { Config } from './config.js';
@@ -9,6 +10,8 @@ import { OperationService } from './operations.js';
 import { CONFIG, DB } from './tokens.js';
 
 /** Only a hint: the status always comes from asking the provider. */
+// Signed by the provider and sent in bursts from a few IPs: the per-IP limit would drop them (the signature is the guard).
+@SkipThrottle()
 @Controller('v1/webhooks')
 export class WebhookController {
   constructor(@Inject(DB) private db: pg.Pool, @Inject(CONFIG) private config: Config, @Inject(OperationService) private ops: OperationService) {}
