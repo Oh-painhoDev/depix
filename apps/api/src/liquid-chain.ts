@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import type pg from 'pg';
 import type { Config } from './config.js';
+import { esploraFor, EsploraBusy } from './esplora.js';
 import { CONFIG, DB } from './tokens.js';
 
 export type LiquidPurpose = 'settlement' | 'split' | 'sponsor';
@@ -31,7 +32,7 @@ export class LiquidChain implements OnApplicationBootstrap, OnApplicationShutdow
   }
 
   private async get(path: string): Promise<{ status: number; text: string }> {
-    const r = await fetch(this.config.esploraUrl + path, { redirect: 'error', signal: AbortSignal.timeout(15_000) });
+    const r = await esploraFor(this.config.esploraUrl).fetch(this.config.esploraUrl + path);
     return { status: r.status, text: await r.text() };
   }
 
@@ -56,7 +57,11 @@ export class LiquidChain implements OnApplicationBootstrap, OnApplicationShutdow
           status = s.confirmed ? 'confirmed' : 'mempool';
           if (s.confirmed && s.block_height) { block = s.block_height; confirmations = height - s.block_height + 1; }
         }
-      } catch (e) { error = String(e).slice(0, 200); }
+      } catch (e) {
+        // A pause stops the round: the remaining rows wait for the next one instead of failing one by one.
+        if (e instanceof EsploraBusy) break;
+        error = String(e).slice(0, 200);
+      }
       await this.db.query(
         `UPDATE liquid_transaction SET status = CASE WHEN $5::text IS NULL THEN $4 ELSE status END, block_height=COALESCE($6, block_height),
            confirmations=COALESCE($7, confirmations), last_error=$5, checked_at=now() WHERE txid=$1 AND purpose=$2 AND ref_id=$3`,

@@ -6,12 +6,13 @@ import { SessionGuard, type AccountRequest } from './auth.js';
 import type { Config } from './config.js';
 import { audit, inTx } from './db.js';
 import { parse, Problem, uuid } from './http.js';
+import { esploraFor } from './esplora.js';
 import { parseTx } from './liquid-tx.js';
 import { CONFIG, DB } from './tokens.js';
 
 export const DEPIX_ASSET = '02f22f8d9c76ab41661a2729e4752e2c5d1a263012141b86ea98af5472df5189';
 const RESERVATION = "interval '15 minutes'";
-const TIMEOUT_MS = 15_000;
+const SCAN_TIMEOUT_MS = 60_000;
 
 /** The two withdrawals the operator pays the network fee for: a person's (DePix App) and a merchant's (Pix2DePix). */
 export type SponsorKind = 'withdrawal' | 'merchant_withdrawal';
@@ -63,15 +64,15 @@ export class SponsorService implements OnApplicationBootstrap {
   /** The signer only finds its own inputs once the wallet has been synced. */
   private async scan() {
     if (this.scanned) return;
-    const update = await new lwk.EsploraClient(this.net, this.config.esploraUrl, false, 5, false).fullScan(this.wollet);
+    const client = new lwk.EsploraClient(this.net, this.config.esploraUrl, false, 5, false);
+    const update = await esploraFor(this.config.esploraUrl).run(() => client.fullScan(this.wollet), SCAN_TIMEOUT_MS);
     if (update) this.wollet.applyUpdate(update);
     this.scanned = true;
   }
 
-  private async esplora(path: string, init?: RequestInit): Promise<string> {
-    const r = await fetch(this.config.esploraUrl + path, { ...init, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!r.ok) throw new Error(`esplora ${r.status} ${path.split('/')[1]}`);
-    return r.text();
+  /** Timeout, Retry-After and backoff live in the gate (esplora.ts). */
+  private esplora(path: string, init?: RequestInit): Promise<string> {
+    return esploraFor(this.config.esploraUrl).text(path, init);
   }
 
   /** Unspent explicit L-BTC coins of the operator, as Esplora reports them. */

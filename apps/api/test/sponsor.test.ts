@@ -131,6 +131,11 @@ describe('co-signing', () => {
     const first = (await submit(s, pset).expect(201)).body;
     expect(first.broadcast).toBe(false);
     esplora.failBroadcast = false;
+    // During the Retry-After pause a retry does not reach Esplora; after it, the same transaction goes out.
+    const hits = esplora.hits;
+    expect((await submit(s, pset).expect(503)).body.code).toBe('sponsor_unavailable');
+    expect(esplora.hits).toBe(hits);
+    await new Promise((ok) => setTimeout(ok, 1_100));
     const retry = (await submit(s, pset).expect(201)).body;
     expect(retry).toMatchObject({ txid: first.txid, broadcast: true });
   });

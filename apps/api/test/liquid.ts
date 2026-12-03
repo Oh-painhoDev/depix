@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as lwk from 'lwk_node';
+import { esploraFor } from '../src/esplora.js';
 
 export const L = lwk as any;
 export const net = L.Network.mainnet();
@@ -34,6 +35,9 @@ export class FakeEsplora {
   txs = new Map<string, string>();
   broadcast: string[] = [];
   failBroadcast = false;
+  /** Requests received, and a mode that answers every request with 429 and this Retry-After (seconds). */
+  hits = 0;
+  rateLimited?: number;
   /** Answers GET /tx/:txid/status. */
   txStatus = new Map<string, { confirmed: boolean; block_height?: number }>();
   get tipHeight(): number { return this.tip.height; }
@@ -45,8 +49,10 @@ export class FakeEsplora {
       let body = '';
       q.on('data', (d) => (body += d)).on('end', () => {
         const u = q.url!;
+        this.hits++;
+        if (this.rateLimited !== undefined) return r.writeHead(429, { 'retry-after': String(this.rateLimited) }).end('slow down');
         if (q.method === 'POST' && u === '/tx') {
-          if (this.failBroadcast) return r.writeHead(503).end('down');
+          if (this.failBroadcast) return r.writeHead(503, { 'retry-after': '1' }).end('down');
           this.broadcast.push(body);
           return r.end(L.Transaction.fromString(body).txid().toString());
         }
@@ -75,7 +81,9 @@ export class FakeEsplora {
   }
 
   async scan(wollet: any) {
-    const update = await new L.EsploraClient(net, this.url, false, 5, false).fullScan(wollet);
+    // Through the same gate as the API: LWK requests to a gated Esplora outside a run are refused.
+    const client = new L.EsploraClient(net, this.url, false, 5, false);
+    const update = await esploraFor(this.url).run(() => client.fullScan(wollet), 30_000);
     if (update) wollet.applyUpdate(update);
   }
 }
