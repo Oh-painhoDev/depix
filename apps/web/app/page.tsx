@@ -4,7 +4,7 @@ import type * as Lwk from 'lwk_wasm';
 import { ApiError, call, login, type Operation } from '../lib/api';
 import { centsToSats, formatCents, formatSats, parseCents, parseSats } from '../lib/money';
 import { open, seal, type Box } from '../lib/vault';
-import { newMnemonic, openWallet, type Wallet } from '../lib/wallet';
+import { newMnemonic, nextSyncDelay, openWallet, SyncError, type Wallet } from '../lib/wallet';
 import { MerchantArea } from '../components/merchant';
 import { Copyable, field, Send, text, type Api } from '../components/ui';
 
@@ -141,18 +141,38 @@ function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
   }, [api]);
 
   // A full scan is about 80 requests to the public Esplora, so it runs less often than the Pix list.
+  // After a failure it waits longer each time (and at least the Retry-After), then stops and waits for the user.
+  const failures = useRef(0);
+  const chainTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [chainStopped, setChainStopped] = useState(false);
+  const mounted = useRef(true);
   const syncChain = useCallback(async () => {
     if (syncing.current) return;
     syncing.current = true;
-    try { await wallet.sync(); setChain(wallet.balance()); setTxs(wallet.transactions()); setChainError(''); }
-    catch { setChainError('Não foi possível consultar a rede Liquid.'); }
-    finally { syncing.current = false; }
+    clearTimeout(chainTimer.current);
+    let delay: number | undefined = 120_000;
+    try {
+      await wallet.sync(); setChain(wallet.balance()); setTxs(wallet.transactions());
+      failures.current = 0; setChainError(''); setChainStopped(false);
+    } catch (e) {
+      failures.current++;
+      delay = nextSyncDelay(failures.current, e instanceof SyncError ? e.retryAfterMs : undefined);
+      setChainStopped(delay === undefined);
+      setChainError(delay === undefined
+        ? 'Não foi possível consultar a rede Liquid. Tente de novo em alguns minutos.'
+        : `A rede Liquid não respondeu. Nova tentativa em ${Math.ceil(delay / 1000)} s.`);
+    } finally {
+      syncing.current = false;
+      if (delay !== undefined && mounted.current) chainTimer.current = setTimeout(() => { syncChain(); }, delay);
+    }
   }, [wallet]);
+  const retryChain = () => { failures.current = 0; setChainStopped(false); setChainError(''); syncChain(); };
 
   useEffect(() => {
+    mounted.current = true;
     refreshOps(); syncChain();
-    const ops = setInterval(refreshOps, 30_000), chain = setInterval(syncChain, 120_000);
-    return () => { clearInterval(ops); clearInterval(chain); };
+    const ops = setInterval(refreshOps, 30_000);
+    return () => { mounted.current = false; clearInterval(ops); clearTimeout(chainTimer.current); };
   }, [refreshOps, syncChain]);
 
   const lock = () => { if (token.current) call('/v1/auth/session', token.current, { method: 'DELETE' }).catch(() => {}); onLock(); };
@@ -167,9 +187,10 @@ function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
     <>
       <section>
         <p className="soft">Saldo DePix</p>
-        <p className="total">{chain ? formatSats(chain.depix) : 'Sincronizando…'}</p>
+        <p className="total">{chain ? formatSats(chain.depix) : chainError ? 'Indisponível' : 'Sincronizando…'}</p>
         {chain && <p className="soft">L-BTC para taxas: {formatSats(chain.lbtc)}</p>}
         {chainError && <p role="alert" className="bad">{chainError}</p>}
+        {chainStopped && <button className="alt" onClick={retryChain}>Tentar de novo</button>}
         <div className="grid">
           <button onClick={() => setScreen('deposit')}>Depositar</button><button onClick={() => setScreen('withdraw')}>Sacar</button>
           <button className="alt" onClick={() => setScreen('send')}>Enviar</button><button className="alt" onClick={() => setScreen('receive')}>Receber</button>
