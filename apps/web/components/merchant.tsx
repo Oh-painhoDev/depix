@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError } from '../lib/api';
 import { centsToSats, formatCents, parseCents } from '../lib/money';
 import type { Wallet } from '../lib/wallet';
-import { MerchantGuide } from './merchant-guide';
+import { DefaultAddress, MerchantGuide } from './merchant-guide';
 import { Copyable, field, Send, text, type Api } from './ui';
 
 type Env = 'live' | 'test';
@@ -69,7 +69,7 @@ export function MerchantArea({ wallet, api, onBack }: { wallet: Wallet; api: Api
   if (!merchant.connected) return <section><h1>Área do comerciante</h1>
     <p>Cobre seus clientes por Pix e receba DePix na sua própria conta Pix2DePix. Comece pelo sandbox: nenhum dinheiro é movimentado.</p>
     <Connect api={api} onDone={setMerchant} /><button className="alt" onClick={onBack}>Voltar</button>
-    <MerchantGuide /></section>;
+    <MerchantGuide address={wallet.merchantAddress()} /></section>;
   const env = merchant.activeEnvironment!;
   const switchTo = (e: Env) => api<Merchant>('/v1/merchant/environment', { method: 'PUT', body: { environment: e } }).then(setMerchant, (err) => setError(text(err)));
   return (
@@ -89,7 +89,7 @@ export function MerchantArea({ wallet, api, onBack }: { wallet: Wallet; api: Api
       </section>
       {tab === 'charges' && <Charges key={env} api={api} env={env} defaultSplit={merchant.defaultSplit ?? null} />}
       {tab === 'withdrawals' && <Withdrawals key={env} api={api} wallet={wallet} env={env} />}
-      {tab === 'account' && <Account api={api} merchant={merchant} onChange={setMerchant} onRemoved={load} />}
+      {tab === 'account' && <Account api={api} merchant={merchant} address={wallet.merchantAddress()} onChange={setMerchant} onRemoved={load} />}
       <button className="alt" onClick={onBack}>Voltar ao início</button>
     </>
   );
@@ -117,7 +117,7 @@ function Connect({ api, onDone, environment }: { api: Api; onDone: (m: Merchant)
   );
 }
 
-function Account({ api, merchant, onChange, onRemoved }: { api: Api; merchant: Merchant; onChange: (m: Merchant) => void; onRemoved: () => void }) {
+function Account({ api, merchant, address, onChange, onRemoved }: { api: Api; merchant: Merchant; address: string; onChange: (m: Merchant) => void; onRemoved: () => void }) {
   const env = merchant.activeEnvironment!, c = merchant.environments![env]!;
   const [note, setNote] = useState('');
   const act = (p: Promise<unknown>, ok: string) => p.then(() => setNote(ok), (e) => setNote(text(e)));
@@ -129,8 +129,9 @@ function Account({ api, merchant, onChange, onRemoved }: { api: Api; merchant: M
         {c.planName}: {((c.feeBps ?? 0) / 100).toLocaleString('pt-BR')}% + {formatCents(c.feeFixedCents ?? 0)} por cobrança<br />
         Cobrança de {formatCents(c.limits.minChargeInCents ?? 0)} a {formatCents(c.limits.maxChargeInCents ?? 0)};
         saque de {formatCents(c.limits.minWithdrawalInCents ?? 0)} a {formatCents(c.limits.maxWithdrawalInCents ?? 0)}<br />
-        Liberação do DePix {c.settlementDelayHours} h depois do pagamento, no endereço padrão da sua conta Pix2DePix.<br />
+        Liberação do DePix {c.settlementDelayHours} h depois do pagamento, no endereço DePix padrão da sua conta Pix2DePix (abaixo).<br />
         Webhook no Pix2DePix: {c.webhookUrl ?? 'não configurado'}{c.webhookActive === false ? ' (desativado)' : ''}</p>
+      <DefaultAddress address={address} />
       <p className="soft">Configure esta URL no painel do Pix2DePix, na aba {env === 'live' ? 'Produção' : 'Teste'}:</p>
       <Copyable value={`${API_URL}/v1/webhooks/pix2depix/${merchant.id}`} />
       {!c.webhookSecretConfigured && <p className="soft">Sem o segredo do webhook, as atualizações chegam só pela verificação periódica, a cada minuto.</p>}
@@ -144,7 +145,7 @@ function Account({ api, merchant, onChange, onRemoved }: { api: Api; merchant: M
       {merchant.environments?.[other] ? <p className="soft">{ENV_NAME[other]} também conectado.</p> : <details><summary>Conectar {ENV_NAME[other]}</summary><Connect api={api} onDone={onChange} environment={other} /></details>}
       <details><summary>Trocar a chave de {ENV_NAME[env]}</summary><Connect api={api} onDone={onChange} environment={env} /></details>
       <Remove api={api} env={env} onDone={onRemoved} />
-      <MerchantGuide webhookUrl={`${API_URL}/v1/webhooks/pix2depix/${merchant.id}`} />
+      <MerchantGuide address={address} webhookUrl={`${API_URL}/v1/webhooks/pix2depix/${merchant.id}`} />
     </section>
   );
 }

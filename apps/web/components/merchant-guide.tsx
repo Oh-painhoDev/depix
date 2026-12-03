@@ -1,11 +1,26 @@
 'use client';
 
+import { Copyable } from './ui';
+
 /**
  * In-app guide for merchants, shown on the connect screen and in the account tab.
  * Facts come from the Pix2DePix documentation (https://www.pix2depix.com/docs) and from how this system uses it;
  * keep it in step with docs/DOCUMENTACAO.md, sections 11.4 to 11.8.
  */
-export function MerchantGuide({ webhookUrl }: { webhookUrl?: string }) {
+/** This wallet's fixed address, to register as the default DePix address of the Pix2DePix account. */
+export function DefaultAddress({ address }: { address: string }) {
+  return (
+    <div>
+      <p><strong>Endereço desta carteira para receber as cobranças</strong></p>
+      <Copyable value={address} />
+      <p className="soft">Cadastre-o como <strong>endereço DePix padrão</strong> da sua conta no painel do Pix2DePix, em cada ambiente que usar.
+        É para ele que o Pix2DePix envia o DePix das cobranças sem split, e ele é exigido para usar a taxa própria do comerciante (merchantFeeBps).
+        Se outro endereço estiver cadastrado, o DePix liberado vai para lá e não aparece aqui. Este endereço é sempre o mesmo e volta ao restaurar as 12 palavras.</p>
+    </div>
+  );
+}
+
+export function MerchantGuide({ webhookUrl, address }: { webhookUrl?: string; address: string }) {
   return (
     <div className="guide">
       <h2>Guia da área do comerciante</h2>
@@ -22,11 +37,14 @@ export function MerchantGuide({ webhookUrl }: { webhookUrl?: string }) {
         <p><strong>Só entregue o produto quando a cobrança estiver Liberada.</strong> Um Pix pago ainda pode ser devolvido durante a retenção.</p>
       </details>
 
+      <DefaultAddress address={address} />
+
       <details>
         <summary>Passo a passo: começar pelo sandbox (teste, sem dinheiro)</summary>
         <ol>
           <li>Crie sua conta em <a href="https://pix2depix.com" target="_blank" rel="noreferrer">pix2depix.com</a> e ative a conta de comerciante no painel.</li>
           <li>No painel do Pix2DePix, abra <strong>API</strong> e a aba <strong>Teste</strong>. Gere uma chave: ela começa com <code>p2d_test_</code>.</li>
+          <li>No painel deles, cadastre como <strong>endereço DePix padrão</strong> o endereço desta carteira, que aparece abaixo e em Conta e configurações.</li>
           <li>Copie também o <strong>segredo do webhook</strong> de teste (começa com <code>whsec_</code>). Ele aparece uma única vez.</li>
           <li>Aqui, escolha o ambiente <strong>Sandbox</strong>, cole a chave e o segredo e toque em Conectar. Conferimos a chave direto no Pix2DePix antes de guardar.</li>
           <li>Em <strong>Conta e configurações</strong>, copie a URL do webhook e cadastre na aba Teste do painel do Pix2DePix. Use <strong>Testar webhook</strong> para conferir.</li>
@@ -39,7 +57,7 @@ export function MerchantGuide({ webhookUrl }: { webhookUrl?: string }) {
         <ol>
           <li>Termine os testes no sandbox sem falhas.</li>
           <li>No painel do Pix2DePix, em <strong>API</strong>, aba <strong>Produção</strong>, gere a chave <code>p2d_live_</code> e copie o segredo de produção. Ele é <strong>diferente</strong> do de teste.</li>
-          <li>Confira no painel deles o <strong>endereço DePix padrão</strong> da conta: é para lá que o dinheiro das cobranças vai.</li>
+          <li>No painel deles, cadastre como <strong>endereço DePix padrão</strong> da conta de produção o endereço desta carteira abaixo. É para lá que o dinheiro das cobranças vai.</li>
           <li>Aqui, em Conta e configurações, conecte o ambiente <strong>Produção</strong> e cadastre a URL do webhook na aba Produção do painel deles.</li>
           <li>Escolha Produção como ambiente ativo. Comece com uma cobrança de R$ 10,00 e acompanhe até Liberado.</li>
         </ol>

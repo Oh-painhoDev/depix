@@ -131,6 +131,8 @@ export function openWallet(lwk: typeof Lwk, input: string, esplora = ESPLORA) {
   return {
     words,
     address: () => wollet.address().address().toString(),
+    /** Fixed (index 0), unlike `address`, so it can be registered once as the Pix2DePix default address. */
+    merchantAddress: () => wollet.address(0).address().toString(),
     balance: () => ({ depix: of(wollet.balance(), ASSET), lbtc: of(wollet.balance(), policy) }),
     transactions: () => wollet.transactions().map((t) => ({
       txid: t.txid().toString(), confirmed: t.height() !== undefined, depix: of(t.balance(), ASSET),
