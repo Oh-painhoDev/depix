@@ -6,7 +6,8 @@ COPY apps/web/package.json apps/web/
 RUN npm ci -w @depix/web
 COPY apps/web apps/web
 ARG NEXT_PUBLIC_API_URL
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ARG NEXT_PUBLIC_ESPLORA_URL=https://blockstream.info/liquid/api
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_PUBLIC_ESPLORA_URL=$NEXT_PUBLIC_ESPLORA_URL
 RUN npm run build -w @depix/web
 
 FROM nginx:1-alpine
