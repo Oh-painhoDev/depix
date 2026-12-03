@@ -9,6 +9,7 @@
     "migrate": "tsx --env-file-if-exists=.env src/migrate.ts",
     "operator": "tsx --env-file-if-exists=.env src/create-operator.ts",
     "test": "vitest run",
+    "build:demo": "tsc -p tsconfig.demo.json && node -e \"const fs=require('fs');fs.cpSync('test/fixtures','dist-demo/test/fixtures',{recursive:true});fs.cpSync('migrations','dist-demo/migrations',{recursive:true})\"",
     "p2d:sandbox": "tsx --env-file-if-exists=.env src/p2d-sandbox-check.ts"
   },
   "dependencies": {
@@ -23,6 +24,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-socket": "^0.3.1",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",

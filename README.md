@@ -9,3 +9,19 @@ A referência técnica completa (decisões, arquitetura, API, segurança, config
 - Antes de abrir ao público: [bloqueios](docs/DOCUMENTACAO.md#34-bloqueios-antes-de-abrir-ao-público)
 - Implantar: [seção 16](docs/DOCUMENTACAO.md#16-implantação)
 - Rodar os testes: [seção 18](docs/DOCUMENTACAO.md#18-testes)
+
+## Demo local
+
+Sobe a carteira, a API, o painel e a área do comerciante neste computador, com simuladores no lugar do DePix App, do Pix2DePix e do Esplora e um PostgreSQL embutido (PGlite). Não usa chave real, não precisa de Docker nem de PostgreSQL e nada sai da máquina.
+
+```
+npm ci
+npm run demo
+```
+
+- Carteira: http://localhost:3000. Painel: http://localhost:3000/painel (o token do operador aparece no terminal).
+- Área do comerciante: chaves do simulador `p2d_test_good` (sandbox) e `p2d_live_good` (produção simulada).
+- `npm run demo -- --skip-build` reaproveita o último build.
+- `DEMO_ESPLORA_429=30 npm run demo` faz o Esplora responder 429 com Retry-After de 30 s, para ver a carteira lidar com isso.
+- `DEMO_DATABASE_URL=postgres://...` usa um PostgreSQL de verdade. O PGlite atende uma conexão por vez, então concorrência real (pedidos simultâneos, travas) só é exercitada no PostgreSQL.
+- Usa as portas 3000 a 3003. O banco do PGlite fica em memória e some ao sair.

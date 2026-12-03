@@ -4,6 +4,8 @@
   "workspaces": ["apps/*"],
   "scripts": {
     "build": "npm run build --workspaces",
-    "test": "npm test --workspaces --if-present"
+    "test": "npm test --workspaces --if-present",
+    "demo": "node scripts/demo.mjs",
+    "p2d:sandbox": "npm run p2d:sandbox -w @depix/api"
   }
 }

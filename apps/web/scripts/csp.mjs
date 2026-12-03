@@ -8,7 +8,8 @@ for (const f of globSync('out/**/*.html'))
     hashes.add(`'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`);
 const required = (name) => {
   const v = process.env[name];
-  if (!v || !v.startsWith('https://')) throw new Error(`${name} must be an https URL`);
+  // http only for this computer (npm run demo); anything else must be https.
+  if (!v || !(v.startsWith('https://') || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(v))) throw new Error(`${name} must be an https URL`);
   return new URL(v).origin;
 };
 const api = required('NEXT_PUBLIC_API_URL');

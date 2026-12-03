@@ -44,8 +44,11 @@ export class FakeEsplora {
   private server?: Server;
   private tip = JSON.parse(readFileSync(new URL('./fixtures/liquid-tip.json', import.meta.url), 'utf8'));
 
-  async start() {
+  async start(port = 0) {
     this.server = createServer((q, r) => {
+      // The demo wallet calls it from the browser.
+      r.setHeader('access-control-allow-origin', '*');
+      r.setHeader('access-control-expose-headers', 'retry-after');
       let body = '';
       q.on('data', (d) => (body += d)).on('end', () => {
         const u = q.url!;
@@ -65,7 +68,7 @@ export class FakeEsplora {
           : u === '/blocks/tip/hash' || u.startsWith('/block-height/') ? this.tip.hash
           : u.endsWith('/header') ? this.tip.header : '[]');
       });
-    }).listen(0, '127.0.0.1');
+    }).listen(port, '127.0.0.1');
     await new Promise((ok) => this.server!.once('listening', ok));
     this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
   }

@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "outDir": "dist-demo", "rootDir": "." },
+  "include": ["src", "demo", "test/fake-pix2depix.ts", "test/fake-provider.ts", "test/liquid.ts"]
+}
