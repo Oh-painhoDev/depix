@@ -133,7 +133,7 @@ Todos configuráveis ([seção 15](#15-configuração)).
 | Valor por operação | R$ 5 a R$ 6.000 |
 | Total por CPF/CNPJ por dia, por tipo | R$ 6.000 (dia de São Paulo; não contam operações falhas, expiradas, canceladas ou devolvidas) |
 | Operações por conta por hora | 10 |
-| Requisições por IP | 120 por minuto |
+| Requisições por IP | 120 por minuto (webhooks dos provedores ficam fora: a proteção deles é a assinatura) |
 | Custo máximo de taxa da rede por saque | 500 sats |
 | Orçamento diário de taxa da rede | 100.000 sats |
 
@@ -209,6 +209,7 @@ flowchart LR
 | `p2d-events.ts` | Webhook do Pix2DePix: verificação, registro, fila e reprocessamento |
 | `p2d-status.ts` | Máquinas de estado de cobrança e saque do Pix2DePix |
 | `liquid-chain.ts` | Monitoramento de transações na Liquid via Esplora |
+| `esplora.ts` | Portão único para o Esplora: tempo limite, pausa pelo `Retry-After` em 429/503, espera crescente com variação em 5xx e falha de rede; encerra o scan da LWK na primeira pausa |
 | `admin-p2d.ts` | Painel administrativo do Pix2DePix |
 | `p2d-sandbox-check.ts` | Verificador do fluxo completo contra o sandbox real (`npm run p2d:sandbox`) |
 | `pix2depix.ts` | Cliente do Pix2DePix: tempo limite, novas tentativas, ritmo por chave, logs sem dados pessoais; verificação de assinatura |
@@ -231,12 +232,12 @@ flowchart LR
 | `components/admin-p2d.tsx` | Aba Pix2DePix do painel interno |
 | `components/merchant-guide.tsx` | Guia do comerciante na própria tela (conexão e conta): o que é, sandbox, produção, webhook, situações, taxas, split, saques, segurança e problemas comuns. Acompanha as seções 11.4 a 11.8 |
 | `components/ui.tsx` | Envio assinado (com taxa paga pelo operador), copiar e QR |
-| `lib/wallet.ts` | Carteira LWK: endereços, saldo, sincronização, montagem e assinatura |
+| `lib/wallet.ts` | Carteira LWK: endereços (inclusive o endereço fixo do comerciante), saldo, sincronização com tempo limite e pausa pelo `Retry-After`, montagem e assinatura |
 | `lib/vault.ts` | Cifragem da seed com a senha |
 | `lib/auth.ts` | Chave de login derivada da seed |
 | `lib/api.ts` | Chamadas à API |
 | `lib/money.ts` | Conversões sem ponto flutuante |
-| `scripts/csp.mjs` | Gera `nginx.conf` com a CSP por hash |
+| `scripts/csp.mjs` | Gera `nginx.conf` com a CSP por hash (aceita `http` só para `localhost`, usado pela demo) |
 
 ## 7. Fluxos
 
@@ -577,12 +578,12 @@ Fonte: [documentação](https://www.pix2depix.com/docs) (início, quickstart, re
 
 1. No painel do Pix2DePix, aba API > Teste: gere uma chave `p2d_test_` e copie o segredo do webhook (aparece uma vez).
 2. Na carteira: Área do comerciante > Conectar, ambiente Sandbox, cole a chave e o segredo.
-3. Em Conta e configurações, copie a URL do webhook e cadastre na aba Teste do painel deles. Use "Testar webhook".
+3. Em Conta e configurações, copie o endereço desta carteira e cadastre como endereço DePix padrão da conta; copie a URL do webhook e cadastre na aba Teste do painel deles. Use "Testar webhook".
 4. Crie uma cobrança e use os botões de simulação: pagamento, liberação, expiração, devolução. Nos saques, simule o DePix recebido e o Pix pago ou com falha.
 5. Para conferir o sandbox real sem a interface, rode na pasta do projeto:
 
 ```powershell
-$env:P2D_SANDBOX_KEY = 'p2d_test_SUA_CHAVE'; npm run p2d:sandbox -w @depix/api
+$env:P2D_SANDBOX_KEY = 'p2d_test_SUA_CHAVE'; npm run p2d:sandbox
 ```
 
 O verificador recusa chaves de produção antes de qualquer chamada e mostra cada passo como OK ou FAIL.
@@ -590,7 +591,7 @@ O verificador recusa chaves de produção antes de qualquer chamada e mostra cad
 ### 11.6 Guia de produção
 
 1. Termine o guia do sandbox sem falhas.
-2. No painel do Pix2DePix, aba API > Produção: gere a chave `p2d_live_` e o segredo (diferente do de teste). Confira o endereço DePix padrão da conta.
+2. No painel do Pix2DePix, aba API > Produção: gere a chave `p2d_live_` e o segredo (diferente do de teste). Cadastre como endereço DePix padrão da conta de produção o endereço que a carteira mostra em Conta e configurações (índice 0, sempre o mesmo). É o destino das cobranças sem split e é exigido para `merchantFeeBps`; com outro endereço, o DePix liberado não aparece nesta carteira. O Pix2DePix não informa esse endereço pela API, então o sistema não consegue conferir o cadastro.
 3. Na carteira: Conta e configurações > Conectar Produção; cadastre a URL do webhook na aba Produção do painel deles.
 4. Escolha Produção como ambiente ativo. Defina limites próprios, se quiser.
 5. Faça uma cobrança real de R$ 10,00 e acompanhe até "Liberado" (24 h). Faça um saque mínimo e confira no explorador a transação e o EndToEndId.
@@ -599,6 +600,7 @@ O verificador recusa chaves de produção antes de qualquer chamada e mostra cad
 
 - **URL:** `https://<api>/v1/webhooks/pix2depix/<id do comerciante>`, a mesma nos dois ambientes; o segredo que confere a assinatura define o ambiente, e o ambiente do corpo precisa ser o mesmo.
 - **Conferências:** `v1=` + HMAC-SHA256 de `timestamp.corpo bruto`, comparação em tempo constante, no máximo 300 s de diferença no relógio, `X-P2D-Event-Id` igual ao id do corpo.
+- **Limite por IP:** não se aplica a esta rota nem à do DePix App; rajadas do provedor não recebem 429.
 - **Fila:** o evento é gravado (único por comerciante e id) e respondido com 200 na hora. O processamento lê a cobrança ou o saque no provedor. Falha gera nova tentativa em 30 s, 1 min, 2 min, e assim por diante, até 1 h; depois de 8 tentativas, `failed`. O operador pode reprocessar pelo painel.
 - **Ignorados, com 200:** `charge.test`, `product.paid`, tipos desconhecidos e objetos que o sistema não criou (estes vão para a reconciliação).
 
@@ -641,7 +643,7 @@ O mesmo serviço paga a taxa da rede dos **saques do comerciante** (Pix2DePix) e
 **Limitações:**
 
 - O saldo do operador é público.
-- A carteira do operador precisa ser sincronizada antes de assinar; a API sincroniza ao iniciar e de novo no primeiro uso, se falhar.
+- A carteira do operador precisa ser sincronizada antes de assinar; a API sincroniza ao iniciar e de novo no primeiro uso, se falhar. Todo acesso ao `ESPLORA_URL` passa por `esplora.ts`: 15 s por requisição, 60 s por sincronização, pausa pelo `Retry-After` em 429/503 e espera crescente (2 s, 4 s, 8 s… até 5 min, ±20%) em 5xx e falha de rede. Durante a pausa, o pedido de taxa responde 503 `sponsor_unavailable` sem consultar o Esplora.
 - Envios comuns não são patrocinados.
 
 ## 13. Carteira (front-end)
@@ -652,7 +654,8 @@ O mesmo serviço paga a taxa da rede dos **saques do comerciante** (Pix2DePix) e
 | Armazenamento | `localStorage` `depix-wallet`: seed cifrada com PBKDF2-SHA256 (600.000 iterações) + AES-256-GCM |
 | Senha esquecida | Só com as 12 palavras; o app avisa antes de apagar |
 | Endereços | Confidenciais (`lq1…`), descriptor `wpkh` + SLIP-77 |
-| Sincronização | Esplora a cada 2 min, 5 consultas em paralelo; lista Pix a cada 30 s |
+| Sincronização | Esplora a cada 2 min, 5 consultas em paralelo, 60 s no máximo; lista Pix a cada 30 s. Se falhar, nova tentativa em 10 s, 20 s, 40 s, 80 s (±20%, nunca antes do `Retry-After`); após 5 falhas seguidas para e mostra "Tentar de novo". Um 429 ou 503 pausa todos os pedidos àquele Esplora até o fim do `Retry-After` |
+| Endereço do comerciante | Índice 0 da carteira, sempre o mesmo; mostrado com Copiar na conta e no guia para cadastrar como endereço padrão no Pix2DePix |
 | Pagamento de saque | Guardado em `localStorage` `depix-paid:<id>`; "Transmitir de novo" reenvia a mesma transação |
 | Valores | Inteiros (`bigint`), nunca ponto flutuante |
 | CSP | Só scripts próprios por hash, `wasm-unsafe-eval`, conexões só à API e ao Esplora, `frame-ancestors 'none'`, `form-action 'none'` |
@@ -674,7 +677,7 @@ O mesmo serviço paga a taxa da rede dos **saques do comerciante** (Pix2DePix) e
 | **I** Esplora associa endereços ao IP | | Usar Esplora próprio (`ESPLORA_URL`, `NEXT_PUBLIC_ESPLORA_URL`) |
 | **E** Usuário tenta desviar L-BTC do operador | Conferência antes de assinar, custo máximo, orçamento diário | Perda limitada à taxa máxima por saque |
 | **I** Seed do operador vaza | Variável de ambiente; saldo pequeno | Perde-se o L-BTC guardado nela |
-| **D** Abuso | Limites por IP, conta e CPF | Sem WAF |
+| **D** Abuso | Limites por IP (fora os webhooks, que exigem assinatura válida), conta e CPF | Sem WAF; webhooks com assinatura inválida ainda chegam a verificar o HMAC |
 | **E** Suporte executa ação de operação | Papéis no servidor | Painel sem MFA |
 
 ### 14.2 Regras
@@ -701,7 +704,7 @@ Parar a API, preservar logs e banco, trocar segredos e acionar jurídico e encar
 | `WEB_ORIGIN` | Sim | | `https://` da carteira (CORS) |
 | `OPERATOR_MNEMONIC` | Sim | | 12 palavras só para pagar taxas da rede |
 | `DEPIX_API_URL` | Não | `https://api.depixapp.com` | |
-| `ESPLORA_URL` | Não | `https://blockstream.info/liquid/api` | |
+| `ESPLORA_URL` | Não | `https://blockstream.info/liquid/api` | Usado pela API (operador e monitoramento). Pode ser interno (`http://esplora:…`) |
 | `P2D_API_URL` | Não | `https://apiv2.pix2depix.com` | Só HTTPS. Substitui `PIX2DEPIX_API_URL` |
 | `P2D_TIMEOUT_MS` | Não | 12000 | Tempo limite por chamada ao Pix2DePix |
 | `P2D_RATE_LIMIT_PER_MINUTE` | Não | 100 | Chamadas por minuto por chave de comerciante |
@@ -710,7 +713,7 @@ Parar a API, preservar logs e banco, trocar segredos e acionar jurídico e encar
 | `PORT` | Não | 3001 | |
 | `TRUST_PROXY` | Não | 0 | Número de proxies na frente (1 no Docker) |
 | `LOG_LEVEL` | Não | `log` | `debug`, `log`, `warn`, `error`, `fatal` |
-| `RATE_LIMIT_PER_MINUTE` | Não | 120 | Por IP |
+| `RATE_LIMIT_PER_MINUTE` | Não | 120 | Por IP; não vale para `/v1/webhooks/*` |
 | `MIN_CENTS` / `MAX_CENTS` | Não | 500 / 600000 | Por operação |
 | `DAILY_CENTS` | Não | 600000 | Por CPF, por dia e por tipo |
 | `HOURLY_OPERATION_LIMIT` | Não | 10 | Por conta |
@@ -725,7 +728,7 @@ A missão sugeria `P2D_API_KEY`, `P2D_WEBHOOK_SECRET` e `P2D_ENVIRONMENT`. Elas 
 | Variável | Obrigatória | Uso |
 |---|---|---|
 | `NEXT_PUBLIC_API_URL` | Sim, `https://` | Endereço da API; entra na CSP |
-| `NEXT_PUBLIC_ESPLORA_URL` | Não | Esplora próprio; padrão blockstream.info |
+| `NEXT_PUBLIC_ESPLORA_URL` | Não | Esplora que o navegador consulta; padrão blockstream.info. Entra no código e na CSP no build: trocar exige novo build. Precisa ser público e HTTPS, ao contrário do `ESPLORA_URL` da API. Se for próprio, exponha o cabeçalho `Retry-After` por CORS (`Access-Control-Expose-Headers`) |
 
 Gerar uma chave:
 
@@ -738,7 +741,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 Requer Docker, dois domínios com HTTPS (carteira e API) e uma chave `sk_live_` do DePix App.
 
 1. Gere `DATA_KEY`, `HMAC_KEY` e 12 palavras novas para `OPERATOR_MNEMONIC`; guarde em cofre.
-2. Defina no servidor: `DB_PASSWORD`, `DATA_KEY`, `HMAC_KEY`, `WEBHOOK_SECRET`, `DEPIX_API_KEY`, `OPERATOR_MNEMONIC`, `WEB_ORIGIN` e `API_URL`.
+2. Defina no servidor: `DB_PASSWORD`, `DATA_KEY`, `HMAC_KEY`, `WEBHOOK_SECRET`, `DEPIX_API_KEY`, `OPERATOR_MNEMONIC`, `WEB_ORIGIN` e `API_URL`. Opcionais, com os padrões da [seção 15](#15-configuração): `ESPLORA_URL`, `P2D_API_URL`, `P2D_TIMEOUT_MS`, `P2D_RATE_LIMIT_PER_MINUTE`, `SPONSOR_MAX_FEE_SATS`, `SPONSOR_DAILY_SATS`, `RATE_LIMIT_PER_MINUTE` (API) e `NEXT_PUBLIC_ESPLORA_URL` (build da carteira). Com Esplora próprio na VPS, use o endereço interno em `ESPLORA_URL` e o público HTTPS em `NEXT_PUBLIC_ESPLORA_URL`.
 3. Suba e aponte o proxy HTTPS para as portas 3000 (carteira) e 3001 (API), que só escutam em `127.0.0.1`:
 
 ```powershell
@@ -755,7 +758,7 @@ docker compose exec api node apps/api/dist/create-operator.js Maria operator
 
 A imagem da API aplica as migrações ao iniciar. A da carteira gera o site e a CSP no build, servidos por nginx.
 
-**CI** (`.github/workflows/ci.yml`): `npm ci`, `npm audit --audit-level=high`, testes com PostgreSQL 17 e build. Ainda não rodou no GitHub.
+**CI** (`.github/workflows/ci.yml`): `npm ci`, `npm audit --audit-level=high`, testes com PostgreSQL 17 e build; um segundo job monta as duas imagens Docker com `NEXT_PUBLIC_ESPLORA_URL` de exemplo e confere que ele entrou na CSP.
 
 ## 17. Operação
 
@@ -772,7 +775,8 @@ A imagem da API aplica as migrações ao iniciar. A da carteira gera o site e a 
 |---|---|
 | `/health` falha | Verificar PostgreSQL e `DATABASE_URL` |
 | Operações paradas | Painel → Conciliar; ver `reconciler` no log. `depixapp 429` indica o limite de 30 por minuto |
-| `sponsor unavailable` | Sem moeda livre (abastecer), orçamento diário atingido ou Esplora fora do ar |
+| `sponsor unavailable` | Sem moeda livre (abastecer), orçamento diário atingido ou Esplora fora do ar. `esplora paused for N s` indica 429/503: o portão espera sozinho; se for frequente, use Esplora próprio |
+| Carteira mostra "Não foi possível consultar a rede Liquid" com "Tentar de novo" | O Esplora do navegador falhou 5 vezes seguidas (normalmente 429 no público). O botão tenta de novo; a solução é `NEXT_PUBLIC_ESPLORA_URL` próprio |
 | `refused to co-sign` | Transação não conferia; nada foi assinado. Repetido na mesma conta, avaliar bloqueio |
 | `broadcast of … failed` | A transação está guardada; o usuário pode transmitir de novo |
 | `depixapp 401` ou `403` | Chave revogada, expirada ou sem escopo: gerar nova e reiniciar |
@@ -813,10 +817,15 @@ $env:TEST_DATABASE_URL = 'postgres://USUARIO:SENHA@127.0.0.1:5432/depix_test'; n
 | `apps/api/test/depixapp.test.ts` | 14 | Contrato do DePix App, erros, assinatura do webhook |
 | `apps/api/test/sponsor.test.ts` | 13 | Reserva, co-assinatura, pagamento único, tentativas de fraude, orçamento, leitor de transações |
 | `apps/api/test/merchant.test.ts` | 40 | Os 23 cenários da missão Pix2DePix (abaixo) |
+| `apps/api/test/ratelimit.test.ts` | 3 | Webhooks do DePix App e do Pix2DePix fora do limite por IP; demais rotas limitadas |
+| `apps/api/test/esplora.test.ts` | 5 | 429 pausa pelo `Retry-After` sem nova requisição, tempo limite, scan da LWK para no primeiro 429, espera crescente, carteira do operador usa o `ESPLORA_URL` |
 | `apps/web/test/lib.test.ts` | 7 | Cofre, chave de login, valores, restauração |
-| `apps/web/test/wallet.test.ts` | 11 | Montagem e assinatura de saque, taxa explícita, troco do operador, endereço não confidencial |
+| `apps/web/test/wallet.test.ts` | 13 | Montagem e assinatura de saque, taxa explícita, troco do operador, endereço não confidencial, endereço fixo do comerciante |
+| `apps/web/test/sync.test.ts` | 6 | Sincronização contra Esplora em 429: erro tratado com `Retry-After`, poucas requisições, nada durante a pausa; espera entre tentativas |
 
-Contagens por bloco de teste; casos parametrizados geram mais execuções. Última execução (3/12/2026): **160 na API e 18 na carteira, todos passando**; `npm audit` sem vulnerabilidades.
+Contagens por bloco de teste; casos parametrizados geram mais execuções. Última execução (3/12/2026): **168 na API e 26 na carteira, todos passando**; `npm audit` sem vulnerabilidades. A suíte da API também passou com 166 de 168 no PGlite da demo; as 2 restantes testam concorrência real, que só o PostgreSQL oferece.
+
+**Demo local** (`npm run demo`, [README](../README.md#demo-local)): API e carteira reais com os simuladores dos testes e PGlite, sem chave nem rede. Conferido em clone limpo (`npm ci` + `npm run demo`). Com `DEMO_ESPLORA_429=30`, a carteira saiu de "Sincronizando…", mostrou o erro com a próxima tentativa respeitando o `Retry-After`, parou após o limite com "Tentar de novo" e fez 20 requisições ao todo (4 rodadas de 5 em paralelo), sem laço.
 
 **Relatório dos 23 cenários do Pix2DePix** (`merchant.test.ts`, contra o simulador do provedor):
 
@@ -847,7 +856,7 @@ Contagens por bloco de teste; casos parametrizados geram mais execuções. Últi
 - chamadas às APIs reais do DePix App e do Pix2DePix, inclusive o sandbox real (o verificador `npm run p2d:sandbox` está pronto, falta a chave);
 - transmissão na rede principal;
 - um saque real de ponta a ponta;
-- Docker e CI em execução;
+- Docker em execução nesta máquina (sem daemon; `docker compose config` conferido, imagens montadas no CI);
 - carga, intrusão e acessibilidade.
 
 ## 19. Decisões de arquitetura (ADRs)
@@ -873,6 +882,9 @@ Contagens por bloco de teste; casos parametrizados geram mais execuções. Últi
 | 17 | Webhook do Pix2DePix grava e responde na hora; uma fila no próprio PostgreSQL processa | Processar na requisição; fila externa | Sem serviço extra; com várias instâncias, `SKIP` por reserva de tempo |
 | 18 | Liberação só com `settled` conferido (valor, ambiente, `externalId`) | Confiar na situação | Divergência fica visível e bloqueia a contagem |
 | 19 | Monitoramento Liquid só de existência e profundidade | Conferir valores | Valores são confidenciais na Liquid |
+| 20 | Um portão por Esplora que embrulha o `fetch` global (a LWK não aceita cliente HTTP próprio): pausa pelo `Retry-After`, tempo limite, e pedidos de um scan abandonado não chegam à rede | Limite só no intervalo entre sincronizações | O portão depende de a LWK usar o `fetch` global, conferido na 0.20 |
+| 21 | Webhooks fora do limite por IP (`@SkipThrottle`) | Limite maior só para eles | Rajada com assinatura inválida custa uma verificação HMAC cada |
+| 22 | Demo com PGlite embutido e simuladores dos testes | Exigir Docker ou PostgreSQL | PGlite atende uma conexão por vez; concorrência real só com `DEMO_DATABASE_URL` |
 
 ## 20. Conformidade
 
@@ -910,6 +922,7 @@ Mais recente primeiro.
 
 | Data | Alteração |
 |---|---|
+| 3/12/2026 | Correções da revisão: sincronização da carteira com tempo limite, `Retry-After`, espera crescente e limite de tentativas (ADR-20); webhooks fora do limite por IP (ADR-21); Esplora do operador e do monitoramento pelo mesmo portão; `ESPLORA_URL`, `NEXT_PUBLIC_ESPLORA_URL`, `P2D_*`, `SPONSOR_*` e `RATE_LIMIT_PER_MINUTE` no Docker; `npm run demo` sem chaves (ADR-22); endereço fixo da carteira para cadastrar como padrão no Pix2DePix; Copiar com alternativa; job de imagens no CI |
 | 3/12/2026 | Novo `docs/PROJETO.md`: visão geral em linguagem direta, inventário, linha do tempo do que foi feito, revisão e próximos passos. Este documento segue como referência técnica |
 | 3/12/2026 | Guia completo do comerciante na tela de conexão e na aba Conta e configurações |
 | 3/12/2026 | Pix2DePix completo: sandbox e produção por comerciante, split, nome e metadados, saque por DePix, máquina de estados com proteção contra respostas antigas, liquidação conferida, fila de eventos de webhook com deduplicação e reprocessamento, reconciliação com a lista remota, monitoramento Liquid, painel administrativo, verificador do sandbox real (migração 006). `PIX2DEPIX_API_URL` passa a ser `P2D_API_URL`. Painel não quebra com linha ilegível |

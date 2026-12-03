@@ -37,17 +37,19 @@ Situação em 3/12/2026: **código pronto e testado, ainda não implantado e nun
 
 | Item | Quantidade |
 |---|---|
-| Módulos da API | 28 arquivos (cerca de 2.300 linhas) |
-| Telas e bibliotecas da carteira | 13 arquivos (cerca de 1.450 linhas) |
+| Módulos da API | 29 arquivos (cerca de 2.400 linhas) |
+| Telas e bibliotecas da carteira | 13 arquivos (cerca de 1.600 linhas) |
 | Migrações do banco | 6 |
 | Operações da API documentadas | 43, em 39 caminhos |
 | Requisitos funcionais | 19 (RF-01 a RF-19) |
-| Decisões de arquitetura registradas | 19 (ADR-01 a ADR-19) |
-| Testes automatizados | 160 na API e 18 na carteira, todos passando |
+| Decisões de arquitetura registradas | 22 (ADR-01 a ADR-22) |
+| Testes automatizados | 168 na API e 26 na carteira, todos passando |
 
 **Stack:** API em NestJS (Node 26, TypeScript) com PostgreSQL 17; carteira em Next.js 16 exportado como site estático, com a biblioteca LWK (Liquid Wallet Kit) da Blockstream; implantação com Docker e nginx; CI no GitHub Actions.
 
-**Repositório:** https://github.com/Oh-painhoDev/depix (o GitHub ainda não tem as mudanças mais recentes; ver [seção 12](#12-o-que-falta-e-próximos-passos)).
+**Repositório:** https://github.com/Oh-painhoDev/depix. As correções da revisão estão no branch `fix/robustez-e-demo`, ainda não juntado ao `main`.
+
+**Para ver funcionando sem chave nenhuma:** `npm ci` e `npm run demo` ([README](../README.md#demo-local)).
 
 ---
 
@@ -133,11 +135,12 @@ O acesso é por token de operador, com três papéis: suporte (consulta), operad
 
 | Arquivo | Para quê |
 |---|---|
-| `README.md` | Porta de entrada; aponta para a documentação |
+| `README.md` | Porta de entrada; aponta para a documentação e explica a demo local |
+| `scripts/demo.mjs` | `npm run demo`: compila e sobe tudo localmente com simuladores e banco embutido |
 | `CLAUDE.md` | Regras de trabalho do assistente no projeto |
 | `package.json`, `package-lock.json` | Monorepo com dois pacotes: `@depix/api` e `@depix/web` |
-| `docker-compose.yml` | Banco, API e carteira para produção |
-| `.github/workflows/ci.yml` | CI: instala, audita dependências, roda testes e build |
+| `docker-compose.yml` | Banco, API e carteira para produção; Esplora, Pix2DePix e limites configuráveis |
+| `.github/workflows/ci.yml` | CI: instala, audita dependências, roda testes e build; monta as imagens Docker |
 | `.gitignore`, `.gitattributes`, `.dockerignore` | O que fica fora do git e das imagens; quebras de linha no padrão Linux |
 
 ### 5.2 API (`apps/api/src`)
@@ -157,6 +160,7 @@ O acesso é por token de operador, com três papéis: suporte (consulta), operad
 | `p2d-events.ts` | Avisos do Pix2DePix: assinatura, registro, fila e reprocessamento |
 | `p2d-status.ts` | Regras de transição de cobranças e saques |
 | `liquid-chain.ts` | Acompanha transações na rede até 2 confirmações |
+| `esplora.ts` | Porta única para o Esplora: tempo limite, espera pelo `Retry-After` e espera crescente em falhas |
 | `admin.ts`, `admin-p2d.ts` | Painel: operações, contas, auditoria e números do Pix2DePix |
 | `operators.ts`, `create-operator.ts` | Criação de tokens de operador |
 | `crypto.ts` | Cifragem AES-256-GCM, HMAC, hash e verificação Ed25519 |
@@ -186,7 +190,7 @@ Nenhuma migração apaga dados de usuários.
 | `components/merchant-guide.tsx` | Guia do comerciante na tela |
 | `components/admin-p2d.tsx` | Aba Pix2DePix do painel |
 | `components/ui.tsx` | Envio assinado com proteção contra pagar duas vezes; copiar e QR |
-| `lib/wallet.ts` | Carteira LWK: endereços, saldo, montagem e assinatura |
+| `lib/wallet.ts` | Carteira LWK: endereços, saldo, sincronização com tempo limite e espera, montagem e assinatura |
 | `lib/vault.ts`, `lib/auth.ts` | Cofre das 12 palavras e chave de login |
 | `lib/api.ts`, `lib/money.ts` | Chamadas à API e valores sem ponto flutuante |
 | `scripts/csp.mjs` | Gera a política de segurança de conteúdo do nginx |
@@ -200,8 +204,9 @@ Nenhuma migração apaga dados de usuários.
 | `apps/api/test/depixapp.test.ts` | Contrato com o DePix App |
 | `apps/api/test/sponsor.test.ts` | Taxa da rede paga pelo operador e tentativas de fraude |
 | `apps/api/test/merchant.test.ts` | Os 23 cenários do Pix2DePix |
-| `apps/api/test/fake-*.ts`, `liquid.ts` | Simuladores usados só nos testes |
-| `apps/web/test/*.test.ts` | Cofre, login, valores e assinatura de transações |
+| `apps/api/test/ratelimit.test.ts`, `esplora.test.ts` | Avisos fora do limite por IP; Esplora com 429, tempo limite e espera crescente |
+| `apps/api/test/fake-*.ts`, `liquid.ts` | Simuladores usados nos testes e na demo local (`apps/api/demo/main.ts`) |
+| `apps/web/test/*.test.ts` | Cofre, login, valores, assinatura de transações, sincronização com 429 e endereço fixo do comerciante |
 
 ---
 
@@ -240,6 +245,7 @@ Todas as etapas ocorreram entre 2 e 3/12/2026.
 | 10 | **Pix2DePix completo** | Sandbox e produção, split, saque por DePix, máquina de estados, fila de avisos, reconciliação, acompanhamento na Liquid, painel e verificador do sandbox real |
 | 11 | **Guia na tela** | Guia completo do comerciante na conexão e na conta |
 | 12 | **Execução e revisão** | Sistema rodado de ponta a ponta localmente; revisão geral com 6 problemas encontrados |
+| 13 | **Correções da revisão** | Os 6 problemas resolvidos e testados, `npm run demo` conferido em clone limpo, CI com imagens Docker; enviado ao GitHub em branch próprio |
 
 Cada etapa também está registrada no histórico de [DOCUMENTACAO.md](DOCUMENTACAO.md#22-histórico-de-alterações).
 
@@ -265,16 +271,16 @@ A lista completa, com alternativas e riscos aceitos, está na [seção 19 da ref
 
 ## 9. Qualidade: testes e verificações
 
-**Automatizados (última execução em 3/12/2026):** 160 testes na API e 18 na carteira, todos passando; nenhuma vulnerabilidade conhecida nas dependências; os dois builds compilam.
+**Automatizados (última execução em 3/12/2026):** 168 testes na API e 26 na carteira, todos passando; nenhuma vulnerabilidade conhecida nas dependências; os dois builds compilam.
 
 **Como os testes funcionam sem rede:** as transações Liquid são montadas e assinadas offline a partir de transações inventadas; um servidor Esplora local responde com um cabeçalho de bloco real; DePix App e Pix2DePix são imitados por simuladores que seguem a documentação deles. Os simuladores existem só nos testes.
 
-**Conferido na tela:** criação de carteira, login, depósito, endereço de recebimento, área do comerciante (sandbox, cobrança simples e com split, pagamento e liberação simulados, saque até "Pago"), guia na tela do celular e painel com totais, gráfico e tabelas.
+**Conferido na tela:** criação de carteira, login, depósito, endereço de recebimento, área do comerciante (sandbox, cobrança simples e com split, pagamento e liberação simulados, saque até "Pago"), guia na tela do celular e painel com totais, gráfico e tabelas. Na demo com o Esplora respondendo 429: a carteira mostra o erro, espera o `Retry-After`, para após 5 falhas com "Tentar de novo" e não entra em laço. Endereço do comerciante copiado na conta e no guia.
 
 **Ainda não verificado:**
 - chamadas às APIs reais do DePix App e do Pix2DePix, inclusive o sandbox real;
 - transmissão de transações na rede principal e um saque real de ponta a ponta;
-- Docker e CI em execução;
+- imagens Docker rodando nesta máquina (o Docker local está desligado; o CI monta as imagens);
 - carga, teste de intrusão e acessibilidade.
 
 ---
@@ -290,10 +296,10 @@ $env:TEST_DATABASE_URL = 'postgres://USUARIO:SENHA@127.0.0.1:5432/depix_test'; n
 **Verificar o sandbox real do Pix2DePix** (só aceita chave `p2d_test_`):
 
 ```powershell
-$env:P2D_SANDBOX_KEY = 'p2d_test_SUA_CHAVE'; npm run p2d:sandbox -w @depix/api
+$env:P2D_SANDBOX_KEY = 'p2d_test_SUA_CHAVE'; npm run p2d:sandbox
 ```
 
-**Rodar localmente para ver as telas:** hoje o sistema só inicia com credenciais de produção. A execução local feita em 3/12 usou scripts temporários com os simuladores; transformar isso em um comando do projeto é o item 6 da [seção 11](#11-revisão-problemas-conhecidos).
+**Rodar localmente para ver as telas:** `npm ci` e `npm run demo`. Sobe carteira (porta 3000), API (3001), Esplora simulado (3002) e banco embutido, sem chave, Docker ou PostgreSQL. Detalhes e opções no [README](../README.md#demo-local).
 
 **Implantar:** passo a passo na [seção 16 da referência](DOCUMENTACAO.md#16-implantação). Resumo: Docker, dois domínios com HTTPS, segredos gerados e guardados em cofre, `docker compose up -d --build`, webhooks cadastrados nos provedores, L-BTC no endereço do operador e um operador do painel criado.
 
@@ -301,16 +307,16 @@ $env:P2D_SANDBOX_KEY = 'p2d_test_SUA_CHAVE'; npm run p2d:sandbox -w @depix/api
 
 ## 11. Revisão: problemas conhecidos
 
-Encontrados na revisão geral de 3/12/2026, com o sistema rodando.
+Encontrados na revisão geral de 3/12/2026, com o sistema rodando, e **corrigidos no mesmo dia** (branch `fix/robustez-e-demo`).
 
-| # | Problema | Efeito |
-|---|---|---|
-| 1 | A sincronização da carteira não tem tempo limite e insiste quando o Esplora limita o uso (429) | Saldo preso em "Sincronizando…" sem aviso, e o bloqueio se prolonga |
-| 2 | O limite de requisições por IP também vale para os avisos dos provedores | Com volume, avisos são recusados e o Pix2DePix pode desativar o webhook |
-| 3 | O comerciante não é orientado a cadastrar o endereço desta carteira como endereço padrão no Pix2DePix | O DePix liberado pode ir para outra carteira, e o saque acusa saldo insuficiente |
-| 4 | O Esplora próprio não é configurável no Docker | Produção fica presa ao Esplora público |
-| 5 | A carteira do operador também depende do Esplora público | Com limite atingido, saques ficam sem taxa paga |
-| 6 | Não há comando para rodar o sistema localmente com simuladores | Ver as telas exige scripts fora do projeto |
+| # | Problema | Correção | Como foi conferido |
+|---|---|---|---|
+| 1 | A sincronização da carteira não tinha tempo limite e insistia com o Esplora em 429 | Tempo limite, pausa pelo `Retry-After`, espera crescente com variação e no máximo 5 tentativas; depois, erro na tela e "Tentar de novo" | Teste com Esplora em 429 e demo na tela: 20 requisições ao todo, sem laço |
+| 2 | O limite por IP valia para os avisos dos provedores | Rotas de webhook fora do limite; a assinatura continua obrigatória | Teste com 130 avisos de um IP e limite de 5: nenhum 429; outras rotas seguem limitadas |
+| 3 | O comerciante não era orientado a cadastrar o endereço desta carteira como padrão no Pix2DePix | Endereço fixo da carteira com Copiar na conta e no guia, e o passo de cadastro nos guias de sandbox e produção | Teste do endereço fixo; Copiar conferido na tela |
+| 4 | O Esplora próprio não era configurável no Docker | `ESPLORA_URL`, `NEXT_PUBLIC_ESPLORA_URL` e `P2D_*` no compose e no Dockerfile | `docker compose config`; build com Esplora de exemplo na CSP e no código; job de imagens no CI |
+| 5 | A carteira do operador insistia com o Esplora em 429 | Toda consulta da API ao Esplora passa por um portão com tempo limite, `Retry-After` e espera crescente | 5 testes, inclusive o scan do operador parando no primeiro 429 |
+| 6 | Não havia comando para rodar localmente | `npm run demo` com simuladores e PGlite | Clone limpo: `npm ci` e `npm run demo` sobem tudo |
 
 Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira; saldo do operador visível na rede; dependência de bibliotecas em versão 0.x; o servidor Esplora vê os endereços dos usuários.
 
@@ -318,9 +324,9 @@ Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira;
 
 ## 12. O que falta e próximos passos
 
-**Do código (posso fazer):**
-1. Corrigir os 6 problemas da [seção 11](#11-revisão-problemas-conhecidos).
-2. Fazer o commit das mudanças pendentes e enviar ao GitHub; isso também roda o CI pela primeira vez.
+**Do código:**
+1. Juntar o branch `fix/robustez-e-demo` ao `main`, depois de conferir o CI.
+2. MFA e domínio separado para o painel: depende de decisão de escopo do responsável.
 
 **Do responsável:**
 
@@ -335,8 +341,8 @@ Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira;
 | Servidor Esplora próprio (recomendado) | Estabilidade e privacidade |
 
 **Ordem recomendada:**
-1. Corrigir os problemas conhecidos.
-2. Enviar ao GitHub e conferir o CI.
+1. Conferir o CI do branch e juntá-lo ao `main`.
+2. Subir um Esplora próprio e apontar `ESPLORA_URL` e `NEXT_PUBLIC_ESPLORA_URL` para ele.
 3. Rodar o verificador com a chave de sandbox.
 4. Implantar na VPS.
 5. Fazer um depósito, uma cobrança e um saque reais de valor mínimo.
