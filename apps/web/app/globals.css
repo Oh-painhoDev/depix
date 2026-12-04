@@ -19,3 +19,15 @@ code { display: block; overflow-wrap: anywhere; background: var(--bg); border: 1
 ul.list { list-style: none; margin: 0; padding: 0; } ul.list li { border-top: 1px solid var(--line); padding: .6rem 0; display: flex; justify-content: space-between; gap: .75rem; }
 ul.list button { min-height: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; text-decoration: underline; }
 .scroll { overflow-x: auto; } table { border-collapse: collapse; font-size: .85rem; } td, th { border-bottom: 1px solid var(--line); padding: .4rem .6rem; text-align: left; white-space: nowrap; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: .5rem .75rem; } .stat p { margin: 0; } .stat-value { font-size: 1.2rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+section.wide { max-width: none; }
+.guide { margin-top: 1.5rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.guide details { border: 1px solid var(--line); border-radius: 8px; padding: .5rem .75rem; margin-bottom: .5rem; }
+.guide summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+.guide ol, .guide ul { padding-left: 1.25rem; } .guide li { margin-bottom: .35rem; }
+.guide code { display: inline; padding: 0 .25rem; font-size: .85em; overflow-wrap: anywhere; }
+.guide table { width: 100%; } .guide td { white-space: normal; vertical-align: top; }
+.guide a { color: var(--brand); }
+
+/* DePix App sandbox (sk_test_) on the server. */
+.banner { background: #fff4d6; color: #5c4400; border: 1px solid #e0c060; border-radius: 8px; padding: .6rem .8rem; font-weight: 600; }

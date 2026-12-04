@@ -6,26 +6,27 @@ import { SessionGuard, type AccountRequest } from './auth.js';
 import type { Config } from './config.js';
 import { audit, inTx } from './db.js';
 import { parse, Problem, uuid } from './http.js';
+import { esploraFor } from './esplora.js';
 import { parseTx } from './liquid-tx.js';
 import { CONFIG, DB } from './tokens.js';
 
 export const DEPIX_ASSET = '02f22f8d9c76ab41661a2729e4752e2c5d1a263012141b86ea98af5472df5189';
 const RESERVATION = "interval '15 minutes'";
-const TIMEOUT_MS = 15_000;
+const SCAN_TIMEOUT_MS = 60_000;
 
 /** The two withdrawals the operator pays the network fee for: a person's (DePix App) and a merchant's (Pix2DePix). */
 export type SponsorKind = 'withdrawal' | 'merchant_withdrawal';
 const TARGETS: Record<SponsorKind, { table: string; column: string; select: string }> = {
   withdrawal: {
     table: 'operation', column: 'operation_id',
-    select: `SELECT id, liquid_address AS address, fee_address, fee_cents, sponsor_txid, sponsor_hex,
+    select: `SELECT id, liquid_address AS address, fee_address, fee_cents, sponsor_txid, sponsor_hex, sandbox,
                (kind='withdrawal' AND status='pending') AS payable
              FROM operation WHERE id=$1 AND account_id=$2 FOR UPDATE`,
   },
   merchant_withdrawal: {
     table: 'merchant_withdrawal', column: 'merchant_withdrawal_id',
-    select: `SELECT w.id, w.deposit_address AS address, NULL::text AS fee_address, NULL::bigint AS fee_cents, w.sponsor_txid, w.sponsor_hex,
-               (w.status='awaiting_deposit') AS payable
+    select: `SELECT w.id, w.deposit_address AS address, NULL::text AS fee_address, NULL::bigint AS fee_cents, w.sponsor_txid, w.sponsor_hex, false AS sandbox,
+               (w.status='awaiting_deposit' AND w.environment='live') AS payable
              FROM merchant_withdrawal w JOIN merchant m ON m.id=w.merchant_id WHERE w.id=$1 AND m.account_id=$2 FOR UPDATE OF w`,
   },
 };
@@ -63,15 +64,15 @@ export class SponsorService implements OnApplicationBootstrap {
   /** The signer only finds its own inputs once the wallet has been synced. */
   private async scan() {
     if (this.scanned) return;
-    const update = await new lwk.EsploraClient(this.net, this.config.esploraUrl, false, 5, false).fullScan(this.wollet);
+    const client = new lwk.EsploraClient(this.net, this.config.esploraUrl, false, 5, false);
+    const update = await esploraFor(this.config.esploraUrl).run(() => client.fullScan(this.wollet), SCAN_TIMEOUT_MS);
     if (update) this.wollet.applyUpdate(update);
     this.scanned = true;
   }
 
-  private async esplora(path: string, init?: RequestInit): Promise<string> {
-    const r = await fetch(this.config.esploraUrl + path, { ...init, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!r.ok) throw new Error(`esplora ${r.status} ${path.split('/')[1]}`);
-    return r.text();
+  /** Timeout, Retry-After and backoff live in the gate (esplora.ts). */
+  private esplora(path: string, init?: RequestInit): Promise<string> {
+    return esploraFor(this.config.esploraUrl).text(path, init);
   }
 
   /** Unspent explicit L-BTC coins of the operator, as Esplora reports them. */
@@ -91,17 +92,20 @@ export class SponsorService implements OnApplicationBootstrap {
     const { rows: [t] } = await c.query(TARGETS[kind].select, [id, accountId]);
     if (!t) throw new Problem(404, 'not_found', 'Operação não encontrada');
     if (t.sponsor_txid) return t;
+    // DePix App sandbox: the address is a placeholder and nothing may be sent to it.
+    if (t.sandbox) throw new Problem(409, 'sandbox', 'Saque de teste: nada é enviado na rede Liquid');
     if (!t.payable || !t.address || (kind === 'withdrawal' && !t.fee_address)) throw new Problem(409, 'not_payable', 'Este saque não está aguardando pagamento');
     return t;
   }
 
   async reserve(kind: SponsorKind, accountId: string, id: string) {
     const col = TARGETS[kind].column;
-    const coins = await this.coins().catch((e) => this.unavailable(String(e)));
     const min = BigInt(this.config.sponsorMaxFeeSats) * 2n;
     return inTx(this.db, async (c) => {
+      // Checked before asking the Esplora: a withdrawal that cannot be paid gets its own answer.
       const op = await this.payable(c, kind, accountId, id);
       if (op.sponsor_txid) throw new Problem(409, 'already_paid', 'Este saque já foi pago');
+      const coins = await this.coins().catch((e) => this.unavailable(String(e)));
       const { rows: [mine] } = await c.query(`SELECT outpoint FROM sponsor_utxo WHERE ${col}=$1 AND spent_at IS NULL AND reserved_until > now()`, [id]);
       let coin = mine && coins.find((x) => x.outpoint === mine.outpoint);
       if (!coin) {
@@ -167,6 +171,7 @@ export class SponsorService implements OnApplicationBootstrap {
       const txid = lwk.Transaction.fromString(hex).txid().toString();
       await c.query(`UPDATE ${table} SET sponsor_txid=$2, sponsor_hex=$3, updated_at=now() WHERE id=$1`, [id, txid, hex]);
       await c.query('UPDATE sponsor_utxo SET spent_at=now(), fee_sats=$2 WHERE outpoint=$1', [r.outpoint, cost]);
+      await c.query("INSERT INTO liquid_transaction(txid,purpose,ref_id) VALUES ($1,'sponsor',$2) ON CONFLICT DO NOTHING", [txid, id]);
       await audit(c, { type: 'account', id: accountId }, `${kind}.sponsor`, id, { txid, operatorCostSats: Number(cost) });
       return { txid, hex, fresh: true };
     });

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { call } from '../lib/api';
 import { formatSats, parseSats } from '../lib/money';
 import type { Signed, SponsorCoin, Wallet } from '../lib/wallet';
@@ -103,12 +103,20 @@ export function Send({ wallet, api, fixed, operationId, sponsorBase = '/v1/withd
 export function Copyable({ value, qr }: { value: string; qr?: boolean }) {
   const [image, setImage] = useState('');
   const [note, setNote] = useState('');
+  const code = useRef<HTMLElement>(null);
   useEffect(() => { if (qr) import('qrcode').then((q) => q.toDataURL(value, { width: 220 })).then(setImage, () => {}); }, [value, qr]);
+  // Some browsers refuse the clipboard API; the text is then selected and copied the old way, or left selected for Ctrl+C.
+  async function copy() {
+    try { await navigator.clipboard.writeText(value); return setNote('Copiado'); } catch { /* fallback below */ }
+    const selection = getSelection();
+    if (code.current && selection) { selection.selectAllChildren(code.current); }
+    setNote(document.execCommand?.('copy') ? 'Copiado' : 'Texto selecionado: use Ctrl+C para copiar');
+  }
   return (
     <div style={{ marginBottom: '.75rem' }}>
       {image && <img src={image} alt="QR Code" width={220} height={220} />}
-      <code>{value}</code>
-      <button className="alt" style={{ marginTop: '.5rem' }} onClick={() => navigator.clipboard.writeText(value).then(() => setNote('Copiado'), () => setNote('Não foi possível copiar'))}>Copiar</button>
+      <code ref={code}>{value}</code>
+      <button className="alt" style={{ marginTop: '.5rem' }} onClick={copy}>Copiar</button>
       <span role="status" className="soft"> {note}</span>
     </div>
   );

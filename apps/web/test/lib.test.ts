@@ -3,7 +3,7 @@ import { createPublicKey, verify } from 'node:crypto';
 import * as lwk from 'lwk_node';
 import { seal, open } from '../lib/vault';
 import { deriveAuthKey } from '../lib/auth';
-import { centsToSats, formatSats, parseCents, parseSats } from '../lib/money';
+import { centsToSats, depositFeeCents, formatSats, parseCents, parseSats, withdrawalFeeCents } from '../lib/money';
 import { openWallet, newMnemonic } from '../lib/wallet';
 
 const WORDS = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -57,4 +57,13 @@ test('a withdrawal fee must go to a non-confidential address, or it would not co
   const open = L.Address.parse(w.address(), L.Network.mainnet()).toUnconfidential().toString();
   expect(() => w.prepare(w.address(), 1n, { to: open, sats: 0n })).toThrow('Valor inválido');
   expect(() => w.prepare(w.address(), 1n, { to: open, sats: 1n })).toThrow('Saldo de DePix insuficiente');
+});
+
+// DePix App's published prices (depixapp.com/docs): deposit 2% + R$ 0,99; withdrawal 1% + R$ 1,00 up to R$ 100, then 2%.
+test('estimates the DePix App fees', () => {
+  expect(depositFeeCents(10000)).toBe(299);
+  expect(depositFeeCents(1050)).toBe(120);
+  expect(withdrawalFeeCents(10000)).toBe(200);
+  expect(withdrawalFeeCents(10001)).toBe(200);
+  expect(withdrawalFeeCents(50000)).toBe(1000);
 });

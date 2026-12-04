@@ -8,13 +8,16 @@
     "dev": "tsx watch --env-file=.env src/main.ts",
     "migrate": "tsx --env-file-if-exists=.env src/migrate.ts",
     "operator": "tsx --env-file-if-exists=.env src/create-operator.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:demo": "tsc -p tsconfig.demo.json && node -e \"const fs=require('fs');fs.cpSync('test/fixtures','dist-demo/test/fixtures',{recursive:true});fs.cpSync('migrations','dist-demo/migrations',{recursive:true})\"",
+    "p2d:sandbox": "tsx --env-file-if-exists=.env src/p2d-sandbox-check.ts"
   },
   "dependencies": {
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
     "@nestjs/platform-express": "^12.6.3",
     "@nestjs/throttler": "^6.8.0",
+    "express": "^5.3.0",
     "lwk_node": "^0.20.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
@@ -22,6 +25,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-socket": "^0.3.1",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",

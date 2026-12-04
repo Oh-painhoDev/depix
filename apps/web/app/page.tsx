@@ -1,11 +1,12 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type * as Lwk from 'lwk_wasm';
-import { ApiError, call, login, type Operation } from '../lib/api';
-import { centsToSats, formatCents, formatSats, parseCents, parseSats } from '../lib/money';
+import { ApiError, call, login, serverConfig, type Operation } from '../lib/api';
+import { centsToSats, depositFeeCents, formatCents, formatSats, parseCents, parseSats, withdrawalFeeCents } from '../lib/money';
 import { open, seal, type Box } from '../lib/vault';
-import { newMnemonic, openWallet, type Wallet } from '../lib/wallet';
+import { newMnemonic, nextSyncDelay, openWallet, SyncError, type Wallet } from '../lib/wallet';
 import { MerchantArea } from '../components/merchant';
+import { MerchantDepixArea } from '../components/merchant-depix';
 import { Copyable, field, Send, text, type Api } from '../components/ui';
 
 const STORE = 'depix-wallet';
@@ -19,18 +20,26 @@ export default function Page() {
   const [box, setBox] = useState<Box | null>();
   const [wallet, setWallet] = useState<Wallet>();
   const [error, setError] = useState('');
+  const [sandbox, setSandbox] = useState(false);
 
   useEffect(() => {
+    serverConfig().then((c) => setSandbox(c.sandbox), () => {});
     try { setBox(JSON.parse(localStorage.getItem(STORE) ?? 'null')); } catch { setBox(null); }
     import('lwk_wasm').then(setLwk, () => setError('Este navegador não conseguiu carregar a carteira.'));
   }, []);
 
-  if (error) return <p role="alert" className="bad">{error}</p>;
-  if (!lwk || box === undefined) return <p role="status">Carregando…</p>;
-  if (wallet) return <Home wallet={wallet} onLock={() => setWallet(undefined)} />;
-  if (box) return <Unlock box={box} onOpen={(w) => setWallet(openWallet(lwk, w))} onForget={() => { localStorage.removeItem(STORE); setBox(null); }} />;
-  return <Setup lwk={lwk} onDone={(w, b) => { localStorage.setItem(STORE, JSON.stringify(b)); setBox(b); setWallet(w); }} />;
+  return <>{sandbox && <TestBanner />}{body()}</>;
+  function body() {
+    if (error) return <p role="alert" className="bad">{error}</p>;
+    if (!lwk || box === undefined) return <p role="status">Carregando…</p>;
+    if (wallet) return <Home wallet={wallet} onLock={() => setWallet(undefined)} />;
+    if (box) return <Unlock box={box} onOpen={(w) => setWallet(openWallet(lwk, w))} onForget={() => { localStorage.removeItem(STORE); setBox(null); }} />;
+    return <Setup lwk={lwk} onDone={(w, b) => { localStorage.setItem(STORE, JSON.stringify(b)); setBox(b); setWallet(w); }} />;
+  }
 }
+
+/** The server runs with a DePix App sk_test_ key: Pix codes are fake and no DePix moves. */
+const TestBanner = () => <p role="note" className="banner">Modo de teste: os Pix são simulados e nenhum DePix é enviado ou recebido.</p>;
 
 function Setup({ lwk, onDone }: { lwk: typeof Lwk; onDone: (w: Wallet, b: Box) => void }) {
   const [mode, setMode] = useState<'start' | 'backup' | 'confirm' | 'restore'>('start');
@@ -141,18 +150,38 @@ function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
   }, [api]);
 
   // A full scan is about 80 requests to the public Esplora, so it runs less often than the Pix list.
+  // After a failure it waits longer each time (and at least the Retry-After), then stops and waits for the user.
+  const failures = useRef(0);
+  const chainTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [chainStopped, setChainStopped] = useState(false);
+  const mounted = useRef(true);
   const syncChain = useCallback(async () => {
     if (syncing.current) return;
     syncing.current = true;
-    try { await wallet.sync(); setChain(wallet.balance()); setTxs(wallet.transactions()); setChainError(''); }
-    catch { setChainError('Não foi possível consultar a rede Liquid.'); }
-    finally { syncing.current = false; }
+    clearTimeout(chainTimer.current);
+    let delay: number | undefined = 120_000;
+    try {
+      await wallet.sync(); setChain(wallet.balance()); setTxs(wallet.transactions());
+      failures.current = 0; setChainError(''); setChainStopped(false);
+    } catch (e) {
+      failures.current++;
+      delay = nextSyncDelay(failures.current, e instanceof SyncError ? e.retryAfterMs : undefined);
+      setChainStopped(delay === undefined);
+      setChainError(delay === undefined
+        ? 'Não foi possível consultar a rede Liquid. Tente de novo em alguns minutos.'
+        : `A rede Liquid não respondeu. Nova tentativa em ${Math.ceil(delay / 1000)} s.`);
+    } finally {
+      syncing.current = false;
+      if (delay !== undefined && mounted.current) chainTimer.current = setTimeout(() => { syncChain(); }, delay);
+    }
   }, [wallet]);
+  const retryChain = () => { failures.current = 0; setChainStopped(false); setChainError(''); syncChain(); };
 
   useEffect(() => {
+    mounted.current = true;
     refreshOps(); syncChain();
-    const ops = setInterval(refreshOps, 30_000), chain = setInterval(syncChain, 120_000);
-    return () => { clearInterval(ops); clearInterval(chain); };
+    const ops = setInterval(refreshOps, 30_000);
+    return () => { mounted.current = false; clearInterval(ops); clearTimeout(chainTimer.current); };
   }, [refreshOps, syncChain]);
 
   const lock = () => { if (token.current) call('/v1/auth/session', token.current, { method: 'DELETE' }).catch(() => {}); onLock(); };
@@ -161,15 +190,16 @@ function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
   if (selected) return <Detail op={selected} wallet={wallet} api={api} onBack={back} />;
   if (screen === 'deposit' || screen === 'withdraw') return <PixForm kind={screen} wallet={wallet} api={api} onDone={setSelected} onBack={back} />;
   if (screen === 'send') return <Send wallet={wallet} onBack={back} />;
-  if (screen === 'merchant') return <MerchantArea wallet={wallet} api={api} onBack={back} />;
+  if (screen === 'merchant') return <MerchantHub wallet={wallet} api={api} onBack={back} />;
   if (screen === 'receive') return <section><h1>Receber DePix</h1><Copyable value={wallet.address()} qr /><p className="soft">Envie só DePix ou L-BTC pela rede Liquid. Outras redes e moedas se perdem.</p><button className="alt" onClick={back}>Voltar</button></section>;
   return (
     <>
       <section>
         <p className="soft">Saldo DePix</p>
-        <p className="total">{chain ? formatSats(chain.depix) : 'Sincronizando…'}</p>
+        <p className="total">{chain ? formatSats(chain.depix) : chainError ? 'Indisponível' : 'Sincronizando…'}</p>
         {chain && <p className="soft">L-BTC para taxas: {formatSats(chain.lbtc)}</p>}
         {chainError && <p role="alert" className="bad">{chainError}</p>}
+        {chainStopped && <button className="alt" onClick={retryChain}>Tentar de novo</button>}
         <div className="grid">
           <button onClick={() => setScreen('deposit')}>Depositar</button><button onClick={() => setScreen('withdraw')}>Sacar</button>
           <button className="alt" onClick={() => setScreen('send')}>Enviar</button><button className="alt" onClick={() => setScreen('receive')}>Receber</button>
@@ -193,9 +223,26 @@ function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
   );
 }
 
+/** Two ways to sell: Pix2DePix or the DePix App, each with the merchant's own account and key. */
+function MerchantHub({ wallet, api, onBack }: { wallet: Wallet; api: Api; onBack: () => void }) {
+  const [provider, setProvider] = useState<'p2d' | 'depix'>();
+  if (provider === 'p2d') return <MerchantArea wallet={wallet} api={api} onBack={() => setProvider(undefined)} />;
+  if (provider === 'depix') return <MerchantDepixArea wallet={wallet} api={api} onBack={() => setProvider(undefined)} />;
+  return (
+    <section>
+      <h1>Área do comerciante</h1>
+      <p>Escolha por onde vender. Nos dois casos você usa a sua própria conta e chave, e o dinheiro não passa por este sistema.</p>
+      <button style={{ width: '100%' }} onClick={() => setProvider('depix')}>DePix App: links de pagamento, produtos e cobranças recorrentes (Pix ou DePix)</button>
+      <button style={{ width: '100%', marginTop: '.5rem' }} onClick={() => setProvider('p2d')}>Pix2DePix: cobranças Pix com split e saques</button>
+      <button className="alt" style={{ marginTop: '.5rem' }} onClick={onBack}>Voltar</button>
+    </section>
+  );
+}
+
 function PixForm({ kind, wallet, api, onDone, onBack }: { kind: 'deposit' | 'withdraw'; wallet: Wallet; api: Api; onDone: (o: Operation) => void; onBack: () => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [typed, setTyped] = useState<number | null>(null);
   // One key per set of data: a retry after a lost answer does not create a second operation.
   const attempt = useRef({ body: '', key: '' });
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -221,7 +268,8 @@ function PixForm({ kind, wallet, api, onDone, onBack }: { kind: 'deposit' | 'wit
     <section>
       <h1>{kind === 'deposit' ? 'Depositar com Pix' : 'Sacar com Pix'}</h1>
       <form onSubmit={submit}>
-        <label>Valor em reais<input name="amount" inputMode="decimal" placeholder="150,00" required /></label>
+        <label>Valor em reais<input name="amount" inputMode="decimal" placeholder="150,00" required onChange={(e) => setTyped(parseCents(e.target.value))} /></label>
+        {typed !== null && typed > 0 && <FeeEstimate kind={kind} cents={typed} />}
         <label>CPF ou CNPJ {kind === 'deposit' ? 'de quem vai pagar' : 'do dono da chave'}<input name="taxId" required autoComplete="off" /></label>
         {kind === 'withdraw' && <label>Chave Pix<input name="pixKey" required autoComplete="off" /></label>}
         <p className="soft">Usamos o CPF ou CNPJ para identificar a operação e aplicar limites. Ele é guardado cifrado.</p>
@@ -232,6 +280,13 @@ function PixForm({ kind, wallet, api, onDone, onBack }: { kind: 'deposit' | 'wit
   );
 }
 
+/** Estimate only: the provider's answer has the exact amounts, shown before anything is paid or signed. */
+function FeeEstimate({ kind, cents }: { kind: 'deposit' | 'withdraw'; cents: number }) {
+  const fee = kind === 'deposit' ? depositFeeCents(cents) : withdrawalFeeCents(cents);
+  const net = Math.max(cents - fee, 0);
+  return <p className="soft">Taxa estimada do provedor: {formatCents(fee)}. {kind === 'deposit' ? `Você recebe cerca de ${formatCents(net)} em DePix.` : `Cai no Pix cerca de ${formatCents(net)}.`}</p>;
+}
+
 function Detail({ op, wallet, api, onBack }: { op: Operation; wallet: Wallet; api: Api; onBack: () => void }) {
   const pending = op.status === 'pending';
   return (
@@ -240,12 +295,15 @@ function Detail({ op, wallet, api, onBack }: { op: Operation; wallet: Wallet; ap
         <h1>{op.kind === 'deposit' ? 'Depósito' : 'Saque'} de {formatCents(op.amountCents)}</h1>
         <p role="status">Situação: <strong>{STATUS[op.status]}</strong></p>
         {op.payoutCents !== null && <p>Você recebe {formatCents(op.payoutCents)} por Pix, já sem a taxa do provedor.</p>}
-        {pending && op.pixCode && <><p>Pague este Pix pelo app do seu banco, com o mesmo CPF/CNPJ informado.</p><Copyable value={op.pixCode} qr /></>}
+        {pending && !op.sandbox && op.pixCode && <><p>Pague este Pix pelo app do seu banco, com o mesmo CPF/CNPJ informado.</p><Copyable value={op.pixCode} qr /></>}
+        {op.rejectionReasons.length > 0 && <p className="bad">Motivo informado pelo provedor: {op.rejectionReasons.join('; ')}</p>}
         {op.kind === 'deposit' && op.status === 'processing' && <p className="soft">Pagamento recebido. O provedor pode reter o valor por alguns dias antes de enviar o DePix.</p>}
         <button className="alt" onClick={onBack}>Voltar</button>
       </section>
       {op.sponsorTxid && <section><h2>Saque pago</h2><p className="soft">Transação</p><Copyable value={op.sponsorTxid} /></section>}
-      {pending && !op.sponsorTxid && op.kind === 'withdrawal' && op.liquidAddress && <Send wallet={wallet} api={api} operationId={op.id} fixed={{
+      {op.providerTxid && <section><h2>{op.kind === 'withdrawal' ? 'Transação do provedor' : 'DePix enviado'}</h2><p className="soft">Transação na rede Liquid</p><Copyable value={op.providerTxid} /></section>}
+      {op.sandbox && <section><p className="soft">Operação de teste (sandbox da DePix App): {op.kind === 'deposit' ? 'este Pix não pode ser pago e nenhum DePix chega à carteira.' : 'nada é enviado da carteira e nenhum Pix é pago.'}</p></section>}
+      {pending && !op.sandbox && !op.sponsorTxid && op.kind === 'withdrawal' && op.liquidAddress && <Send wallet={wallet} api={api} operationId={op.id} fixed={{
         to: op.liquidAddress, sats: centsToSats(op.depositCents ?? op.amountCents),
         fee: op.feeAddress ? { to: op.feeAddress, sats: centsToSats(op.feeCents!) } : undefined,
       }} />}

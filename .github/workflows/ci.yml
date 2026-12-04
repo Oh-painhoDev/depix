@@ -20,3 +20,17 @@ jobs:
       - run: npm test
       - run: npm run build
         env: { NEXT_PUBLIC_API_URL: "https://api.example.invalid" }
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f apps/api/Dockerfile -t depix-api .
+      - run: >-
+          docker build -f apps/web/Dockerfile -t depix-web
+          --build-arg NEXT_PUBLIC_API_URL=https://api.example.invalid
+          --build-arg NEXT_PUBLIC_ESPLORA_URL=https://esplora.example.invalid/liquid/api .
+      # The Esplora given at build time must reach the CSP served by nginx.
+      - run: docker run --rm depix-web cat /etc/nginx/conf.d/default.conf | grep -q "connect-src 'self' https://api.example.invalid https://esplora.example.invalid"
+      - run: >-
+          DB_PASSWORD=x DATA_KEY=x HMAC_KEY=x WEBHOOK_SECRET=x DEPIX_API_KEY=x OPERATOR_MNEMONIC=x WEB_ORIGIN=x API_URL=https://api.example.invalid
+          docker compose config --quiet

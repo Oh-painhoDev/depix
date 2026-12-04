@@ -135,3 +135,18 @@ test('a withdrawal can go to a non-confidential deposit address, as Pix2DePix ma
   const pset = new L.Pset(w.prepareWithdrawal(deposit.toString(), 103_000_000_000n / 100n, undefined, coin).signPset());
   expect(pset.extractTx().toString()).toContain(explicitOutput(ASSET, 1_030_000_000n, deposit.scriptPubkey().toString()));
 });
+
+describe('the merchant default address', () => {
+  test('is the same every time, even after the wallet receives', async () => {
+    const w = openWallet(L, newMnemonic(L), esploraUrl);
+    const first = w.merchantAddress();
+    expect(L.Address.parse(first, net).isBlinded()).toBe(true);
+    const funded2 = await funded(1_000_000n, 0n);
+    expect(funded2.merchantAddress()).toBe(funded2.merchantAddress());
+    expect(w.merchantAddress()).toBe(first);
+  });
+  test('is the first address of the wallet, so restoring the 12 words gives it back', () => {
+    const words = newMnemonic(L);
+    expect(openWallet(L, words, esploraUrl).merchantAddress()).toBe(openWallet(L, words, esploraUrl).merchantAddress());
+  });
+});

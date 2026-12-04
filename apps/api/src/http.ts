@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 
 export class Problem extends HttpException {
-  constructor(status: number, readonly code: string, title: string) { super(title, status); }
+  constructor(status: number, readonly code: string, title: string, readonly retryAfterSeconds?: number) { super(title, status); }
 }
 
 const LABEL: Record<string, string> = { amountCents: 'valor', taxId: 'CPF ou CNPJ', address: 'endereço Liquid', pixKey: 'chave Pix', reason: 'motivo' };
@@ -25,7 +25,9 @@ export class ProblemFilter implements ExceptionFilter {
     if (status >= 500) this.log.error(e instanceof Error ? (e.stack ?? e.message) : String(e));
     const title = e instanceof HttpException ? e.message : 'Erro interno';
     const code = e instanceof Problem ? e.code : `http_${status}`;
-    host.switchToHttp().getResponse<Response>().status(status).type('application/problem+json')
+    const res = host.switchToHttp().getResponse<Response>();
+    if (e instanceof Problem && e.retryAfterSeconds) res.setHeader('retry-after', String(e.retryAfterSeconds));
+    res.status(status).type('application/problem+json')
       .send(JSON.stringify({ type: 'about:blank', title, status, code }));
   }
 }

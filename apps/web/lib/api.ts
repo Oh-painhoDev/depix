@@ -7,6 +7,7 @@ export type Operation = {
   id: string; kind: 'deposit' | 'withdrawal'; status: string; amountCents: number; payoutCents: number | null;
   depositCents: number | null; feeCents: number | null; feeAddress: string | null;
   liquidAddress: string | null; pixCode: string | null; createdAt: string; sponsorTxid: string | null;
+  providerTxid: string | null; rejectionReasons: string[]; sandbox: boolean;
 };
 
 export class ApiError extends Error {
@@ -31,6 +32,9 @@ export async function call<T>(path: string, token: string, init: { method?: stri
   if (!r.ok) throw new ApiError(data.title ?? 'Erro inesperado', r.status);
   return data;
 }
+
+/** Public server settings: sandbox is true when the server uses a DePix App sk_test_ key. */
+export const serverConfig = () => call<{ sandbox: boolean }>('/v1/config', '');
 
 export async function login(words: string): Promise<string> {
   const key = await deriveAuthKey(words);

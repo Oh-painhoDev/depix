@@ -4,6 +4,7 @@ export type Status = 'creating' | 'pending' | 'processing' | 'review' | 'complet
 const FINAL: Status[] = ['completed', 'failed', 'canceled', 'refunded'];
 export const canTransition = (from: Status, to: Status) => from !== to && !FINAL.includes(from);
 
+// 'confirmed' is what the DePix App sandbox (sk_test_) reports for a withdrawal.
 // Eulen's vocabulary (https://docs.eulen.app/-possible-statuses-1443187m0.md) plus DePix App's (https://depixapp.com/docs).
 const MAP: Record<Kind, Record<string, Status>> = {
   deposit: {
@@ -13,7 +14,7 @@ const MAP: Record<Kind, Record<string, Status>> = {
     canceled: 'canceled', expired: 'expired', error: 'review',
   },
   withdrawal: {
-    unsent: 'pending', sending: 'processing', sent: 'completed', returned: 'review', replaced: 'review',
+    unsent: 'pending', sending: 'processing', sent: 'completed', confirmed: 'completed', returned: 'review', replaced: 'review',
     refunded: 'refunded', canceled: 'canceled', cancelled: 'canceled', expired: 'expired', error: 'review',
   },
 };

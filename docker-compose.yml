@@ -18,13 +18,25 @@ services:
       OPERATOR_MNEMONIC: "${OPERATOR_MNEMONIC:?}"
       WEB_ORIGIN: "${WEB_ORIGIN:?}"
       TRUST_PROXY: "1"
+      # Optional; the defaults are the ones in apps/api/src/config.ts.
+      ESPLORA_URL: "${ESPLORA_URL:-https://blockstream.info/liquid/api}"
+      P2D_API_URL: "${P2D_API_URL:-https://apiv2.pix2depix.com}"
+      P2D_TIMEOUT_MS: "${P2D_TIMEOUT_MS:-12000}"
+      P2D_RATE_LIMIT_PER_MINUTE: "${P2D_RATE_LIMIT_PER_MINUTE:-100}"
+      SPONSOR_MAX_FEE_SATS: "${SPONSOR_MAX_FEE_SATS:-500}"
+      SPONSOR_DAILY_SATS: "${SPONSOR_DAILY_SATS:-100000}"
+      RATE_LIMIT_PER_MINUTE: "${RATE_LIMIT_PER_MINUTE:-120}"
     ports: ["127.0.0.1:3001:3001"]
     restart: unless-stopped
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
-      args: { NEXT_PUBLIC_API_URL: "${API_URL:?}" }
+      # Baked into the static files at build time: changing them needs a new build.
+      # The browser calls this Esplora directly, so it must be public and https (the API's may be internal).
+      args:
+        NEXT_PUBLIC_API_URL: "${API_URL:?}"
+        NEXT_PUBLIC_ESPLORA_URL: "${NEXT_PUBLIC_ESPLORA_URL:-https://blockstream.info/liquid/api}"
     ports: ["127.0.0.1:3000:80"]
     restart: unless-stopped
 volumes: { db: {} }

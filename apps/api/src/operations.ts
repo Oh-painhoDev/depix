@@ -6,6 +6,7 @@ import type { Config } from './config.js';
 import { Crypto, sha256 } from './crypto.js';
 import { audit, inTx } from './db.js';
 import { parse, Problem, uuid } from './http.js';
+import { ProviderBusy } from './depixapp.js';
 import { ProviderRejected, type PixProvider, type WithdrawalQuote } from './provider.js';
 import { canTransition, mapStatus, type Kind } from './status.js';
 import { CONFIG, DB, PROVIDER } from './tokens.js';
@@ -16,6 +17,14 @@ const REFUSAL: Record<string, string> = {
   payer_velocity_limit: 'Muitas operações com este CPF/CNPJ. Aguarde 30 minutos',
   amount_out_of_range: 'Valor fora dos limites do provedor',
   validation_error: 'O provedor não aceitou os dados. Confira CPF/CNPJ e chave Pix',
+  provider_refused: 'O provedor recusou a operação. Confira os dados ou tente outro valor',
+};
+/** Codes DePix App puts in rejection_reasons; others are shown as they come. */
+export const REJECTION: Record<string, string> = {
+  PAYER_MISMATCH: 'O Pix veio de outro CPF/CNPJ',
+  PAST_DAILY_LIMIT: 'Limite diário do provedor ultrapassado',
+  BLOCKED_USER: 'Pagador bloqueado pelo provedor',
+  HIGH_VELOCITY: 'Muitos pagamentos em pouco tempo',
 };
 const taxId = z.string().transform((v) => v.replace(/[.\-/\s]/g, '').toUpperCase()).refine(isValidTaxId);
 const amountCents = z.number().int().positive();
@@ -29,11 +38,15 @@ export const view = (o: any) => ({
   depositCents: o.deposit_cents === null ? null : Number(o.deposit_cents),
   feeCents: o.fee_cents === null ? null : Number(o.fee_cents), feeAddress: o.fee_address,
   liquidAddress: o.liquid_address, pixCode: o.pix_code, createdAt: o.created_at, sponsorTxid: o.sponsor_txid,
+  providerTxid: o.provider_txid ?? null, sandbox: o.sandbox ?? false,
+  rejectionReasons: (o.rejection_reasons ?? []).map((r: string) => REJECTION[r] ?? r),
 });
 
 @Injectable()
 export class OperationService {
   private log = new Logger('operations');
+  /** Set by the key: sk_test_ makes every new operation a sandbox one. */
+  get sandbox() { return this.config.depixSandbox; }
 
   constructor(
     @Inject(DB) private db: pg.Pool,
@@ -67,7 +80,8 @@ export class OperationService {
       });
     } catch (e) {
       // ADR-04: never resend. The user never saw a code or address, so no money can move.
-      const reason = e instanceof ProviderRejected ? e.message : 'unavailable';
+      const reason = e instanceof ProviderRejected ? e.message : e instanceof ProviderBusy ? 'busy' : 'unavailable';
+      if (reason === 'busy') { await this.markFailed(op.id, reason); throw new Problem(503, 'provider_busy', `Muitos pedidos ao provedor agora. Tente de novo em ${(e as ProviderBusy).retryAfterSeconds} segundos`, (e as ProviderBusy).retryAfterSeconds); }
       if (reason === 'unavailable') this.log.error(`provider failed for ${op.id}: ${e instanceof Error ? e.message : e}`);
       await this.markFailed(op.id, reason);
       throw this.failure(reason);
@@ -92,14 +106,14 @@ export class OperationService {
       await c.query('SELECT pg_advisory_xact_lock($1)', [taxHmac.readBigInt64BE().toString()]);
       const { rows: [d] } = await c.query(
         `SELECT COALESCE(sum(amount_cents),0)::bigint n FROM operation
-         WHERE tax_id_hmac=$1 AND kind=$2 AND status NOT IN ('failed','expired','canceled','refunded')
-           AND created_at >= date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'`, [taxHmac, kind]);
+         WHERE tax_id_hmac=$1 AND kind=$2 AND sandbox=$3 AND status NOT IN ('failed','expired','canceled','refunded')
+           AND created_at >= date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'`, [taxHmac, kind, this.sandbox]);
       if (Number(d.n) + b.amountCents > this.config.dailyCents) throw new Problem(422, 'daily_limit', 'Limite diário do CPF/CNPJ atingido');
 
       const { rows: [op] } = await c.query(
-        `INSERT INTO operation(account_id,kind,amount_cents,tax_id_enc,tax_id_hmac,pix_key_enc,liquid_address,idempotency_key,request_hash)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-        [accountId, kind, b.amountCents, this.crypto.encrypt(b.taxId), taxHmac, b.pixKey ? this.crypto.encrypt(b.pixKey) : null, b.address ?? null, key, hash]);
+        `INSERT INTO operation(account_id,kind,amount_cents,tax_id_enc,tax_id_hmac,pix_key_enc,liquid_address,idempotency_key,request_hash,sandbox)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+        [accountId, kind, b.amountCents, this.crypto.encrypt(b.taxId), taxHmac, b.pixKey ? this.crypto.encrypt(b.pixKey) : null, b.address ?? null, key, hash, this.sandbox]);
       await audit(c, { type: 'account', id: accountId }, 'operation.create', op.id, { kind, amountCents: b.amountCents });
       return { op, isNew: true };
     });
@@ -126,12 +140,15 @@ export class OperationService {
 
   /** Asks the provider and applies the answer. Returns whether the status changed. */
   async refresh(op: { id: string; kind: Kind; provider_id: string }): Promise<boolean> {
-    const reported = await this.withTimeout(this.provider.getStatus(op.kind, op.provider_id));
+    const { status: reported, liquidTxid, rejectionReasons } = await this.withTimeout(this.provider.getStatus(op.kind, op.provider_id));
     const to = mapStatus(op.kind, reported);
     return inTx(this.db, async (c) => {
       const { rows: [cur] } = await c.query('SELECT status FROM operation WHERE id=$1 FOR UPDATE', [op.id]);
       const change = to !== null && canTransition(cur.status, to);
-      await c.query('UPDATE operation SET provider_status=$2, status=$3, updated_at=now() WHERE id=$1', [op.id, reported, change ? to : cur.status]);
+      await c.query(
+        `UPDATE operation SET provider_status=$2, status=$3, provider_txid=COALESCE($4, provider_txid),
+           rejection_reasons=COALESCE($5, rejection_reasons), updated_at=now() WHERE id=$1`,
+        [op.id, reported, change ? to : cur.status, liquidTxid ?? null, rejectionReasons ?? null]);
       if (change) await audit(c, { type: 'provider' }, 'operation.status', op.id, { from: cur.status, to, reported });
       return change;
     });

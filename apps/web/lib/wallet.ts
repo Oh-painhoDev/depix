@@ -13,6 +13,60 @@ export type Fee = { to: string; sats: bigint };
 /** An explicit L-BTC coin of the operator, reserved for one withdrawal. */
 export type SponsorCoin = { txid: string; vout: number; value: number; txHex: string; changeAddress: string; maxFeeSats: number };
 
+export const SYNC_MAX_ATTEMPTS = 5;
+const SYNC_TIMEOUT_MS = 60_000, REQUEST_TIMEOUT_MS = 15_000, DEFAULT_PAUSE_MS = 30_000, MAX_PAUSE_MS = 600_000;
+
+/** A failed sync. retryAfterMs is how long the Esplora asked us to wait, when it did. */
+export class SyncError extends Error {
+  constructor(message: string, readonly retryAfterMs?: number) { super(message); }
+}
+
+/** Delay before the next automatic sync after `attempt` failures in a row, or undefined to stop and wait for the user. */
+export function nextSyncDelay(attempt: number, retryAfterMs?: number, random = Math.random) {
+  if (attempt >= SYNC_MAX_ATTEMPTS) return undefined;
+  const base = 10_000 * 2 ** (attempt - 1);
+  return Math.round(Math.max(base * (0.8 + 0.4 * random()), retryAfterMs ?? 0));
+}
+
+function retryAfter(header: string | null) {
+  if (!header) return DEFAULT_PAUSE_MS;
+  const ms = /^\d+$/.test(header.trim()) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(ms) ? Math.min(Math.max(ms, 1000), MAX_PAUSE_MS) : DEFAULT_PAUSE_MS;
+}
+
+/**
+ * LWK calls the global fetch and, on a 429, keeps asking. Requests to a registered Esplora therefore go through
+ * this gate: a 429 or 503 pauses that Esplora for Retry-After, each request has a timeout, and a request made
+ * when no sync or broadcast of ours is running (a scan we gave up on) never reaches the network.
+ */
+const gates = new Map<string, { active: number; until: number; onPause: Set<(ms: number) => void> }>();
+function gate(base: string) {
+  let g = gates.get(base);
+  if (g) return g;
+  g = { active: 0, until: 0, onPause: new Set() };
+  gates.set(base, g);
+  if (gates.size === 1) {
+    const original = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const entry = [...gates].find(([b]) => href.startsWith(b))?.[1];
+      if (!entry) return original(input, init);
+      const wait = entry.until - Date.now();
+      if (wait > 0) throw new SyncError('A rede Liquid pediu uma pausa', wait);
+      if (entry.active === 0) throw new SyncError('Consulta cancelada');
+      const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+      const res = await original(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
+      if (res.status === 429 || res.status === 503) {
+        const ms = retryAfter(res.headers.get('retry-after'));
+        entry.until = Math.max(entry.until, Date.now() + ms);
+        entry.onPause.forEach((f) => f(ms));
+      }
+      return res;
+    };
+  }
+  return g;
+}
+
 export function openWallet(lwk: typeof Lwk, input: string, esplora = ESPLORA) {
   const net = lwk.Network.mainnet();
   let mnemonic: Lwk.Mnemonic;
@@ -23,6 +77,24 @@ export function openWallet(lwk: typeof Lwk, input: string, esplora = ESPLORA) {
   const policy = net.policyAsset().toString();
   // The default client scans one address at a time and takes about 20 s on a new wallet.
   const client = new lwk.EsploraClient(net, esplora, false, 5, false);
+  const g = gate(esplora);
+  /** Runs one request batch through the gate: it ends on success, timeout, error or the first 429. */
+  async function guarded<T>(work: () => Promise<T>, timeoutMs: number): Promise<T> {
+    const wait = g.until - Date.now();
+    if (wait > 0) throw new SyncError('A rede Liquid pediu uma pausa', wait);
+    let timer: ReturnType<typeof setTimeout> | undefined, onPause: ((ms: number) => void) | undefined;
+    const stop = new Promise<never>((_, fail) => {
+      timer = setTimeout(() => fail(new SyncError('Tempo esgotado ao consultar a rede Liquid')), timeoutMs);
+      onPause = (ms) => fail(new SyncError('A rede Liquid pediu uma pausa', ms));
+      g.onPause.add(onPause);
+    });
+    g.active++;
+    try { return await Promise.race([work(), stop]); } catch (e) {
+      if (e instanceof SyncError) throw e;
+      const left = g.until - Date.now();
+      throw new SyncError('Não foi possível consultar a rede Liquid', left > 0 ? left : undefined);
+    } finally { g.active--; clearTimeout(timer); g.onPause.delete(onPause!); }
+  }
   const of = (b: Lwk.Balance, id: string): bigint => BigInt(b.entries().get(id) ?? 0);
   const depixBalance = () => of(wollet.balance(), ASSET);
 
@@ -59,19 +131,21 @@ export function openWallet(lwk: typeof Lwk, input: string, esplora = ESPLORA) {
   return {
     words,
     address: () => wollet.address().address().toString(),
+    /** Fixed (index 0), unlike `address`, so it can be registered once as the Pix2DePix default address. */
+    merchantAddress: () => wollet.address(0).address().toString(),
     balance: () => ({ depix: of(wollet.balance(), ASSET), lbtc: of(wollet.balance(), policy) }),
     transactions: () => wollet.transactions().map((t) => ({
       txid: t.txid().toString(), confirmed: t.height() !== undefined, depix: of(t.balance(), ASSET),
     })),
     async sync() {
-      const update = await client.fullScan(wollet);
+      const update = await guarded(() => client.fullScan(wollet), SYNC_TIMEOUT_MS);
       if (update) wollet.applyUpdate(update);
     },
     /** Counts a transaction before the network reports it. */
     track(hex: string) { wollet.applyTransaction(lwk.Transaction.fromString(hex)); },
     /** Safe to repeat: the same transaction can only be spent once. */
     async broadcast(hex: string) {
-      await client.broadcastTx(lwk.Transaction.fromString(hex));
+      await guarded(() => client.broadcastTx(lwk.Transaction.fromString(hex)), REQUEST_TIMEOUT_MS * 2);
       // The next sync shows it anyway.
       try { this.track(hex); } catch { /* already known */ }
     },
