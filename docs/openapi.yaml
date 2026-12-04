@@ -1,10 +1,14 @@
 openapi: 3.1.0
-info: { title: DePix Wallet API, version: 0.1.0 }
+info: { title: DePix Wallet API, version: 0.2.0 }
 servers: [{ url: "https://api.seudominio" }]
 security: [{ session: [] }]
 paths:
   /health:
     get: { security: [], responses: { "200": { description: API e banco disponíveis } } }
+  /v1/config:
+    get:
+      security: []
+      responses: { "200": { description: "sandbox verdadeiro quando DEPIX_API_KEY é sk_test_", content: { application/json: { schema: { type: object, properties: { sandbox: { type: boolean } } } } } } }
   /v1/auth/challenge:
     post:
       security: []
@@ -253,6 +257,142 @@ paths:
       description: Papel auditor.
       security: [{ operator: [] }]
       responses: { "200": { description: Últimos 200 registros } }
+  /v1/admin/depixapp/account:
+    get:
+      security: [{ operator: [] }]
+      responses: { "200": { description: "mode (live|sandbox), keyHint (prefixo e 4 últimos), me (/api/me ou null), matches, refused" } }
+  /v1/admin/depixapp/verification:
+    get: { security: [{ operator: [] }], responses: { "200": { description: Resposta de GET /api/verification do DePix App }, "503": { $ref: "#/components/responses/Problem" } } }
+    post: { description: Papel operator., security: [{ operator: [] }], responses: { "200": { description: Verificada }, "409": { $ref: "#/components/responses/Problem" } } }
+  /v1/admin/depixapp/webhook-logs:
+    get: { security: [{ operator: [] }], responses: { "200": { description: 50 últimas entregas, sem corpos } } }
+  /v1/admin/depixapp/webhook-logs/{id}:
+    get: { security: [{ operator: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Entrega com corpos }, "404": { $ref: "#/components/responses/Problem" } } }
+  /v1/admin/depixapp/tickets:
+    get:
+      security: [{ operator: [] }]
+      parameters: [{ name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }, { name: offset, in: query, schema: { type: integer, minimum: 0 } }]
+      responses: { "200": { description: "{tickets, total, limit, offset}" } }
+    post:
+      description: Papel operator.
+      security: [{ operator: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [subject, body], properties: { subject: { type: string, minLength: 4, maxLength: 120 }, body: { type: string, maxLength: 4000 }, category: { enum: [bug, question, account, payment, other] } } } } } }
+      responses: { "201": { description: "{ticket}" }, "400": { $ref: "#/components/responses/Problem" }, "403": { $ref: "#/components/responses/Problem" } }
+  /v1/admin/depixapp/tickets/{id}:
+    get: { security: [{ operator: [] }], parameters: [{ $ref: "#/components/parameters/Ref" }], responses: { "200": { description: "{ticket, messages}" } } }
+  /v1/admin/depixapp/tickets/{id}/messages:
+    post:
+      security: [{ operator: [] }]
+      parameters: [{ $ref: "#/components/parameters/Ref" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [body], properties: { body: { type: string, maxLength: 4000 } } } } } }
+      responses: { "201": { description: "{message, ticket}" }, "409": { $ref: "#/components/responses/Problem" } }
+  /v1/admin/depixapp/tickets/{id}/attachments:
+    post:
+      description: "Única rota com corpo até 4,5 MB."
+      security: [{ operator: [] }]
+      parameters: [{ $ref: "#/components/parameters/Ref" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [filename, content_type, file_b64], additionalProperties: false, properties: { filename: { type: string, maxLength: 200 }, content_type: { enum: [image/png, image/jpeg, image/webp, application/pdf, text/plain, application/json] }, file_b64: { type: string, description: "Base64 sem prefixo data:, até cerca de 3 MB decodificado" }, caption: { type: string, maxLength: 400 } } } } } }
+      responses: { "201": { description: "{message, ticket}" }, "413": { $ref: "#/components/responses/Problem" } }
+  /v1/admin/depixapp/tickets/{id}/close:
+    post: { security: [{ operator: [] }], parameters: [{ $ref: "#/components/parameters/Ref" }], responses: { "200": { description: "{ticket}" } } }
+  /v1/admin/depixapp/tickets/{id}/rating:
+    post:
+      security: [{ operator: [] }]
+      parameters: [{ $ref: "#/components/parameters/Ref" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [rating], properties: { rating: { type: integer, minimum: 0, maximum: 10 } } } } } }
+      responses: { "200": { description: "{ticket}" }, "409": { $ref: "#/components/responses/Problem" } }
+  /v1/merchant/depixapp:
+    get: { responses: { "200": { description: "connected, id, activeEnvironment, environments (sem chave nem segredo)" } } }
+  /v1/merchant/depixapp/credentials:
+    post:
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [apiKey], properties: { apiKey: { type: string, pattern: "^sk_(live|test)_" }, webhookSecret: { type: string, minLength: 16 } } } } } }
+      responses: { "201": { description: Estado do comerciante }, "400": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" } }
+  /v1/merchant/depixapp/credentials/{environment}:
+    delete: { parameters: [{ name: environment, in: path, required: true, schema: { enum: [live, test] } }], responses: { "204": { description: Removida } } }
+  /v1/merchant/depixapp/environment:
+    put:
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { environment: { enum: [live, test] } } } } } }
+      responses: { "200": { description: Estado }, "409": { $ref: "#/components/responses/Problem" } }
+  /v1/merchant/depixapp/callback:
+    post:
+      description: "Define default_callback_url no DePix App. Só aceita https://…/v1/webhooks/depixapp-merchant/<id desta conta>."
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [url], properties: { url: { type: string } } } } } }
+      responses: { "200": { description: Estado }, "400": { $ref: "#/components/responses/Problem" } }
+  /v1/merchant/depixapp/profile:
+    patch:
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, properties: { businessName: { type: string }, website: { type: [string, "null"] }, logoUrl: { type: [string, "null"] }, defaultRedirectUrl: { type: [string, "null"] } } } } } }
+      responses: { "200": { description: "{success, merchant_slug}" } }
+  /v1/merchant/depixapp/checkouts:
+    post:
+      parameters: [{ $ref: "#/components/parameters/Idempotency" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - { type: object, required: [paymentMethod, amountCents, payerTaxId], properties: { paymentMethod: { const: pix }, amountCents: { type: integer, minimum: 500, maximum: 600000 }, payerTaxId: { type: string }, description: { type: string }, expiresInSeconds: { type: integer, minimum: 300, maximum: 1200 } } }
+                - { type: object, required: [paymentMethod, amountCents], properties: { paymentMethod: { const: depix }, amountCents: { type: integer, minimum: 500, maximum: 600000 }, expectedDiscountPct: { type: integer, minimum: 0, maximum: 90 }, description: { type: string }, expiresInSeconds: { type: integer, minimum: 300, maximum: 3600 } } }
+      responses:
+        "201": { description: Checkout, content: { application/json: { schema: { $ref: "#/components/schemas/DepixCheckout" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    get:
+      parameters: [{ name: status, in: query, schema: { type: string } }]
+      responses: { "200": { description: Até 100, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/DepixCheckout" } } } } } }
+  /v1/merchant/depixapp/checkouts/{id}:
+    get: { parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Checkout consultado no DePix App, content: { application/json: { schema: { $ref: "#/components/schemas/DepixCheckout" } } } }, "404": { $ref: "#/components/responses/Problem" } } }
+  /v1/merchant/depixapp/checkouts/{id}/simulate:
+    post: { parameters: [{ $ref: "#/components/parameters/Id" }], responses: { "200": { description: Pago no sandbox }, "409": { $ref: "#/components/responses/Problem" } } }
+  /v1/merchant/depixapp/unmatched:
+    get: { responses: { "200": { description: Pagamentos não casados (checkout.unmatched_payment) } } }
+  /v1/merchant/depixapp/products:
+    get:
+      parameters: [{ name: kind, in: query, schema: { enum: [product, charge, all] } }]
+      responses: { "200": { description: "Resposta de GET /api/products do DePix App" } }
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, name, amountCents]
+              properties:
+                kind: { enum: [product, charge] }
+                name: { type: string, minLength: 2, maxLength: 80 }
+                amountCents: { type: integer, minimum: 500, maximum: 600000 }
+                slug: { type: string }
+                description: { type: string }
+                imageUrl: { type: string }
+                redirectUrl: { type: string }
+                expiresInSeconds: { type: integer, minimum: 300, maximum: 1200 }
+                dueDate: { type: string, format: date, description: Obrigatório em charge }
+                recurrence: { enum: [weekly, monthly, quarterly, semiannual, yearly, null] }
+                lateFinePercent: { type: number, maximum: 20 }
+                lateInterestMonthlyPercent: { type: number, maximum: 10 }
+      responses: { "201": { description: "{product} do DePix App, com payment_url" }, "400": { $ref: "#/components/responses/Problem" } }
+  /v1/merchant/depixapp/products/featured:
+    post:
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [productIds], properties: { productIds: { type: array, maxItems: 50, items: { type: string } } } } } } }
+      responses: { "200": { description: "{success, featured}" } }
+  /v1/merchant/depixapp/products/{id}:
+    get: { parameters: [{ $ref: "#/components/parameters/Ref" }], responses: { "200": { description: "{product, stats}" } } }
+    patch:
+      parameters: [{ $ref: "#/components/parameters/Ref" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, properties: { name: { type: string }, amountCents: { type: integer }, slug: { type: string }, description: { type: string }, imageUrl: { type: [string, "null"] }, redirectUrl: { type: [string, "null"] }, expiresInSeconds: { type: integer } } } } } }
+      responses: { "200": { description: "{success}" } }
+  /v1/merchant/depixapp/products/{id}/activate:
+    post: { parameters: [{ $ref: "#/components/parameters/Ref" }], responses: { "200": { description: "{success}" } } }
+  /v1/merchant/depixapp/products/{id}/deactivate:
+    post: { parameters: [{ $ref: "#/components/parameters/Ref" }], responses: { "200": { description: "{success}" } } }
+  /v1/webhooks/depixapp-merchant/{merchantId}:
+    post:
+      description: "Evento de checkout do DePix App, verificado com o Webhook Secret do comerciante e deduplicado por X-DePix-Event-Id; a situação vem de GET /api/checkouts/:id."
+      security: [{ depixSignature: [] }]
+      parameters: [{ name: merchantId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { "200": { description: "{received} ou {received, duplicate}" }, "401": { $ref: "#/components/responses/Problem" }, "503": { $ref: "#/components/responses/Problem" } }
 components:
   securitySchemes:
     session: { type: http, scheme: bearer }
@@ -261,6 +401,7 @@ components:
     p2dSignature: { type: apiKey, in: header, name: X-P2D-Signature, description: "v1=<HMAC-SHA256 de timestamp.corpo>, com X-P2D-Timestamp" }
   parameters:
     Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    Ref: { name: id, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,80}$" }, description: Id do DePix App (tkt_…, prd_…) }
     Idempotency: { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 100 } }
   responses:
     Problem:
@@ -281,6 +422,30 @@ components:
         sponsorTxid: { type: [string, "null"], description: Transação que pagou o saque }
         liquidAddress: { type: [string, "null"] }
         pixCode: { type: [string, "null"] }
+        providerTxid: { type: [string, "null"], description: liquid_txid informado pelo DePix App }
+        rejectionReasons: { type: array, items: { type: string }, description: Motivos do provedor, traduzidos quando conhecidos }
+        sandbox: { type: boolean, description: Criada com chave sk_test_ }
+        createdAt: { type: string, format: date-time }
+    DepixCheckout:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        environment: { enum: [live, test] }
+        status: { enum: [creating, pending, processing, approved, completed, cancelled, expired, failed] }
+        paymentMethod: { enum: [pix, depix] }
+        amountCents: { type: integer }
+        description: { type: [string, "null"] }
+        payerTaxMasked: { type: [string, "null"] }
+        paymentUrl: { type: [string, "null"] }
+        isLive: { type: [boolean, "null"], description: Falso no sandbox; nunca entregar pedido com falso }
+        qrCode: { type: [string, "null"], description: Só enquanto pending }
+        depix: { type: [object, "null"], description: "address, amountCents, discountPct, uri; só enquanto pending" }
+        expiresAt: { type: [string, "null"], format: date-time }
+        approvedAt: { type: [string, "null"], format: date-time }
+        completedAt: { type: [string, "null"], format: date-time }
+        blockchainTxid: { type: [string, "null"] }
+        rejectionReasons: { type: array, items: { type: string } }
+        failureCode: { type: [string, "null"] }
         createdAt: { type: string, format: date-time }
     SplitDestination:
       type: object

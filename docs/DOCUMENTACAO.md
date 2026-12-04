@@ -73,12 +73,13 @@ As chaves ficam só no dispositivo do usuário. O servidor nunca guarda saldo ne
 | 2/12/2026 | Produto para terceiros, pessoa física |
 | 2/12/2026 | Seguir com o recorte do MVP proposto ("pode seguir") |
 | 2/12/2026 | DePix App como provedor Pix (documentação enviada) |
-| 2/12/2026 | Só produção, sem modo de teste |
+| 2/12/2026 | Só produção, sem modo de teste (substituída em 4/12: a chave `sk_test_` liga o sandbox) |
 | 2/12/2026 | O operador paga a taxa da rede dos saques na mesma transação |
 | 2/12/2026 | Manter esta documentação completa e atualizada a cada implementação |
 | 2/12/2026 | Pix2DePix é uma integração separada, para comerciantes, com a conta do próprio comerciante |
 | 2/12/2026 | Implementar a Área do comerciante conforme o desenho aprovado |
 | 3/12/2026 | Integração completa com o Pix2DePix (missão enviada): sandbox, split, eventos de webhook com fila, painel administrativo e monitoramento na Liquid |
+| 4/12/2026 | "Adicione tudo" da documentação do DePix App, escolhendo: comerciante via DePix App (chave própria de cada comerciante), suporte por tickets no painel, verificação e logs de webhook no painel, e sandbox `sk_test_` para pessoa física. Isso substitui a decisão "só produção" de 2/12 para a pessoa física. As rotas `/api/agents/*` ficaram de fora: servem para um agente de IA abrir a própria conta |
 
 ### 3.2 Suposições (propostas, não confirmadas)
 
@@ -112,7 +113,9 @@ As chaves ficam só no dispositivo do usuário. O servidor nunca guarda saldo ne
 | Enviar e receber DePix | Apps nas lojas Android e iOS |
 | Histórico e situação das operações | E-mail, push, inglês |
 | Painel interno: operações, trilha, conciliação, bloqueio | Split, taxa própria sobre saque (`merchantFeeBps`) |
-| Área do comerciante: conectar Pix2DePix, cobrar, cancelar, sacar | Links de pagamento e loja |
+| Área do comerciante: conectar Pix2DePix, cobrar, cancelar, sacar | Rotas `/api/agents/*` do DePix App (conta aberta por agente de IA) |
+| Comerciante via DePix App: links de pagamento Pix e DePix, produtos, cobranças recorrentes com multa e juros | Loja própria hospedada aqui (as páginas de pagamento são as da DePix App) |
+| Painel: conta DePix App, verificação, logs de webhook e tickets de suporte | MFA no painel (decisão pendente) |
 
 | Persona | Objetivo | Receio |
 |---|---|---|
@@ -159,9 +162,13 @@ Todos configuráveis ([seção 15](#15-configuração)).
 | RF-16 Liquidação | Situação `settled` lida do provedor → registro de liquidação | Só com valor bruto, ambiente e `externalId` iguais; caso contrário marca divergência e não conta como liberado; `paid_pending_settlement` nunca conta como liberado | **Dado** valor divergente, **quando** chega `settled`, **então** nenhum registro de liquidação e `integrityError` |
 | RF-17 Eventos de webhook | Evento assinado → fila | Assinatura e prazo de 300 s; deduplicação pelo id; resposta imediata; processamento consultando o provedor; novas tentativas; reprocessamento pelo operador; tipos desconhecidos só registrados | **Dado** o mesmo evento duas vezes, **então** um registro e um processamento |
 | RF-18 Painel Pix2DePix | Token de operador → resumo, gráfico, tabelas, eventos, reconciliação | Por ambiente; filtros por data, situação, valor e identificador; nome abreviado e CPF mascarado; reprocessar exige papel `operator` | **Dado** `support`, **quando** reprocessa, **então** 403 |
+| RF-20 Detalhes do DePix App | Situação consultada → txid e motivos | `liquid_txid` do saque e `rejection_reasons` do depósito guardados e mostrados (motivos conhecidos traduzidos); 409 `idempotency_in_flight` repetido até 3 vezes com a mesma chave; 429 vira 503 `provider_busy` com `Retry-After`; webhook deduplicado por `X-DePix-Event-Id` e respondido com 503 quando falha, para ser reenviado | **Dado** o mesmo evento duas vezes, **então** o provedor é consultado uma vez |
+| RF-21 Sandbox da pessoa física | `DEPIX_API_KEY=sk_test_…` → modo de teste | O prefixo decide; `GET /v1/config` informa; operações marcadas `sandbox`, com limite diário separado; saque de teste nunca é pago na rede (409 `sandbox`); `confirmed` vira `completed`; a carteira mostra faixa "Modo de teste" e esconde Pix e pagamento | **Dado** um saque de teste, **quando** peço a reserva da taxa, **então** 409 `sandbox` sem consultar o Esplora |
+| RF-22 Conta DePix App no painel | Token de operador → chave, verificação, logs, tickets | Chave mostrada só com prefixo e 4 últimos caracteres e conferida com `is_live` de `/api/me`; verificação lida por todos e pedida só por `operator`; 50 últimas entregas de webhook e detalhe; tickets: abrir, listar, responder, anexar (PNG, JPEG, WebP, PDF, texto ou JSON, até 3 MB), fechar, avaliar 0 a 10; escrita só por `operator`; entrada validada antes de chamar o provedor | **Dado** `auditor`, **quando** abre ticket, **então** 403 |
+| RF-23 Comerciante via DePix App | Chave `sk_` do comerciante → checkouts, produtos, cobranças | Uma chave por ambiente, conferida em `/api/me` (perfil de comerciante e `is_live` igual ao prefixo); checkout Pix (CPF/CNPJ válido) ou DePix (desconto esperado opcional) com `Idempotency-Key`, espelhado e nunca regredindo; simulação só no sandbox; produtos e cobranças (vencimento, recorrência, multa até 20%, juros até 10% ao mês) ficam no DePix App; URL de callback só pode ser o webhook desta conta; webhook verificado com o segredo do comerciante, deduplicado, situação consultada; pagamentos não casados guardados | **Dado** um checkout de outra conta, **quando** consulto, **então** 404 |
 | RF-19 Monitoramento na Liquid | txid de liquidação, split e saque pago pelo operador → situação na rede | Só em produção; consulta o Esplora até 2 confirmações | **Dado** txid inexistente, **então** `not_found` |
 
-Exceções gerais: falha do provedor → 503 e operação `failed`, sem reenvio automático; conta bloqueada → 403; provedor fora do ar na conciliação → nova tentativa no ciclo seguinte.
+Exceções gerais: falha do provedor → 503 e operação `failed`, sem reenvio automático; provedor pedindo calma (429) → 503 `provider_busy` com `Retry-After`; conta bloqueada → 403; provedor fora do ar na conciliação → nova tentativa no ciclo seguinte.
 
 ### 5.3 Requisitos não funcionais
 
@@ -190,6 +197,7 @@ flowchart LR
   A -->|Pix da pessoa física| X[DePix App]
   X -->|webhook assinado| A
   A -->|chave do comerciante| Y[Pix2DePix]
+  A -->|chave sk_ do comerciante| X
   Y -->|webhook assinado| A
 ```
 
@@ -197,13 +205,15 @@ flowchart LR
 
 | Arquivo | Responsabilidade |
 |---|---|
-| `app.ts`, `main.ts` | Montagem, CORS, limite de requisições, filtro de erros, início |
+| `app.ts`, `main.ts` | Montagem, CORS (GET, POST, PUT, PATCH, DELETE), limite de requisições, corpo JSON até 100 kB (anexo de ticket até 4,5 MB), filtro de erros, `GET /v1/config`, início |
 | `config.ts` | Leitura e validação das variáveis de ambiente |
 | `auth.ts` | Desafio, sessão, guarda de sessão |
 | `operations.ts` | Depósito, saque, limites, idempotência, histórico |
-| `depixapp.ts` | Cliente do DePix App e verificação de assinatura do webhook |
+| `depixapp.ts` | Cliente do DePix App (envelope de erro, `Retry-After`, repetição de `idempotency_in_flight`), provedor da pessoa física e verificação de assinatura |
 | `provider.ts` | Interface do provedor Pix |
-| `webhooks.ts` | Recebe o webhook do DePix App |
+| `webhooks.ts` | Recebe o webhook do DePix App (pessoa física), deduplicado por `X-DePix-Event-Id` |
+| `admin-depixapp.ts` | Painel: conta DePix App do operador, verificação, logs de webhook, tickets; tradução dos erros do DePix App |
+| `merchant-depix.ts` | Comerciante via DePix App: chave por ambiente, checkouts espelhados, produtos, cobranças recorrentes, perfil, webhook do comerciante |
 | `reconciler.ts` | Conciliação periódica (pessoa física e comerciante) |
 | `merchant.ts` | Área do comerciante: credenciais por ambiente, cobranças, split, saques, liquidação, conciliação |
 | `p2d-events.ts` | Webhook do Pix2DePix: verificação, registro, fila e reprocessamento |
@@ -226,10 +236,12 @@ flowchart LR
 
 | Arquivo | Responsabilidade |
 |---|---|
-| `app/page.tsx` | Telas: criar, restaurar, desbloquear, início, depósito, saque, envio, recebimento |
+| `app/page.tsx` | Telas: criar, restaurar, desbloquear, início, depósito e saque (com taxa estimada), detalhe (txid do provedor, motivos de recusa), envio, recebimento, escolha do provedor do comerciante, faixa de modo de teste |
 | `app/painel/page.tsx` | Painel interno |
 | `components/merchant.tsx` | Área do comerciante: ambientes, conta, configurações, cobranças, split, saques, simulação no sandbox |
 | `components/admin-p2d.tsx` | Aba Pix2DePix do painel interno |
+| `components/admin-depixapp.tsx` | Aba Conta DePix App e suporte do painel: chave, verificação, logs de webhook, tickets com anexo e nota |
+| `components/merchant-depix.tsx` | Comerciante via DePix App: conexão, ambientes, cobranças avulsas Pix e DePix, simulação, produtos, cobranças recorrentes, pagamentos não casados, conta e perfil |
 | `components/merchant-guide.tsx` | Guia do comerciante na própria tela (conexão e conta): o que é, sandbox, produção, webhook, situações, taxas, split, saques, segurança e problemas comuns. Acompanha as seções 11.4 a 11.8 |
 | `components/ui.tsx` | Envio assinado (com taxa paga pelo operador), copiar e QR |
 | `lib/wallet.ts` | Carteira LWK: endereços (inclusive o endereço fixo do comerciante), saldo, sincronização com tempo limite e pausa pelo `Retry-After`, montagem e assinatura |
@@ -319,6 +331,26 @@ sequenceDiagram
 
 O DePix líquido cai no endereço padrão da conta Pix2DePix do comerciante, ou nos destinos do split. No saque, a API cota, cria e devolve o endereço e o valor exato. Em produção, a carteira envia esse valor com a taxa da rede paga pelo operador, como no [7.3](#73-saque), mas sem saída de taxa do provedor. No sandbox, o depósito e o Pix são simulados pelo próprio provedor.
 
+### 7.4.1 Comerciante via DePix App
+
+```mermaid
+sequenceDiagram
+  participant C as Comerciante (carteira)
+  participant A as API
+  participant P as DePix App
+  C->>A: POST /v1/merchant/depixapp/credentials {sk_…}
+  A->>P: GET /api/me (perfil de comerciante, is_live)
+  C->>A: POST /v1/merchant/depixapp/checkouts + Idempotency-Key
+  A->>P: POST /api/checkouts (mesma Idempotency-Key, metadata.ref = nosso id)
+  P-->>A: payment_url, Pix ou endereço DePix
+  Note over C: cliente paga pelo link
+  P->>A: webhook do comerciante (segredo dele)
+  A->>P: GET /api/checkouts/:id
+  A->>A: avança o espelho (nunca volta)
+```
+
+O dinheiro vai para a conta DePix App do comerciante e, dela, para o endereço Liquid que ele cadastrou no painel da DePix App (a API não pode mudar esse endereço). A tela mostra o endereço fixo da carteira para ele cadastrar. Produtos e cobranças recorrentes ficam na DePix App; a API só repassa, valida antes e audita. Checkouts nascidos de links de produto não são espelhados aqui: aparecem nas estatísticas do produto. Com `is_live` falso, nada deve ser entregue.
+
 ### 7.5 Envio comum
 
 Fora dos saques, a carteira monta, assina e transmite sozinha, pagando a taxa com o L-BTC do usuário. Sem L-BTC, mostra "Falta L-BTC para a taxa da rede".
@@ -337,6 +369,8 @@ Correspondência com os nomes sugeridos na missão: `pix2depix_accounts` = `merc
 | `004_fee_sponsor.sql` | Transação do saque e moedas do operador |
 | `005_merchant.sql` | Comerciante, cobranças e saques do comerciante; moeda do operador também para saque do comerciante |
 | `006_pix2depix_complete.sql` | Credenciais por ambiente (copia as existentes), split, liquidações, eventos de webhook, transações Liquid, reconciliação. Não apaga dados |
+| `007_depixapp_complete.sql` | `operation.provider_txid`, `rejection_reasons`, `sandbox`; `depix_webhook_event` (deduplicação por `X-DePix-Event-Id`) |
+| `008_depixapp_merchant.sql` | `depix_merchant`, `depix_merchant_credential`, `depix_checkout`, `depix_unmatched_payment` |
 
 ```mermaid
 erDiagram
@@ -354,6 +388,10 @@ erDiagram
   merchant_charge_split ||--o{ merchant_charge_split_destination : destina
   merchant_charge ||--o| merchant_settlement : liquida
   merchant ||--o{ p2d_webhook_event : recebe
+  account ||--o| depix_merchant : ativa
+  depix_merchant ||--o{ depix_merchant_credential : tem
+  depix_merchant ||--o{ depix_checkout : cria
+  depix_merchant ||--o{ depix_unmatched_payment : recebe
 ```
 
 | Tabela | Colunas principais | Observações |
@@ -362,7 +400,7 @@ erDiagram
 | `auth_challenge` | `nonce`, `public_key`, `expires_at` | Apagado ao usar |
 | `session` | `token_hash`, `account_id`, `expires_at` | Só o hash do token |
 | `operator` | `name`, `role`, `token_hash`, `active` | Papéis do painel |
-| `operation` | `kind`, `status`, `amount_cents`, `payout_cents`, `deposit_cents`, `fee_cents`, `fee_address`, `tax_id_enc`, `tax_id_hmac`, `pix_key_enc`, `liquid_address`, `pix_code`, `provider_id`, `provider_status`, `idempotency_key`, `request_hash`, `sponsor_txid`, `sponsor_hex` | Única por (conta, chave de idempotência) |
+| `operation` | `kind`, `status`, `amount_cents`, `payout_cents`, `deposit_cents`, `fee_cents`, `fee_address`, `tax_id_enc`, `tax_id_hmac`, `pix_key_enc`, `liquid_address`, `pix_code`, `provider_id`, `provider_status`, `provider_txid`, `rejection_reasons`, `sandbox`, `idempotency_key`, `request_hash`, `sponsor_txid`, `sponsor_hex` | Única por (conta, chave de idempotência); o limite diário conta só operações do mesmo modo (`sandbox`) |
 | `audit_log` | `actor_type`, `actor_id`, `action`, `target_id`, `detail` | Gatilho recusa `UPDATE`, `DELETE`, `TRUNCATE` |
 | `sponsor_utxo` | `outpoint`, `operation_id` ou `merchant_withdrawal_id`, `value_sats`, `reserved_until`, `spent_at`, `fee_sats` | Moedas do operador reservadas ou gastas; exatamente um dos dois alvos |
 | `merchant` | `account_id` (única), `status`, `active_environment`, `default_split`, `max_charge_cents`, `daily_charge_cents` | As colunas antigas de chave ficam sem uso e vazias |
@@ -373,13 +411,17 @@ erDiagram
 | `p2d_webhook_event` | `event_id` (único por comerciante), tipo, ambiente, objeto, situação, tentativas, erro | Sem corpo e sem dados pessoais |
 | `liquid_transaction` | `txid`, finalidade (`settlement`, `split`, `sponsor`), situação, altura, confirmações | Só produção |
 | `p2d_reconciliation_log` | tipo do achado, objeto, detalhe | Por exemplo, cobrança paga no provedor que o sistema não conhece |
+| `depix_webhook_event` | `event_id`, `event`, `scope` (`individual` ou `merchant:<id>`), `received_at` | Gravado só depois de processar com sucesso |
+| `depix_merchant`, `depix_merchant_credential` | conta, ambiente ativo; (`merchant_id`, `environment`), `api_key_enc`, `webhook_secret_enc`, id, nome e slug na DePix App, `callback_url` | Chave e segredo cifrados; apagados ao remover |
+| `depix_checkout` | `environment`, `depix_id`, `status`, `payment_method`, `amount_cents`, `payer_tax_masked`, `payment_url`, `qr_code`, `depix`, `is_live`, datas, `blockchain_txid`, `rejection_reasons`, `failure_code` | Única por (comerciante, chave de idempotência); sem o CPF por extenso |
+| `depix_unmatched_payment` | `depix_id`, `status`, `amount_cents`, `txid`, `vout`, `reason` | Evento `checkout.unmatched_payment` |
 | `merchant_withdrawal` | `environment`, `status`, `amount_cents` ou `requested_depix_cents`, `depix_cents`, `fee_cents`, `payout_cents`, `pix_key_type`, `payee_tax_masked`, `p2d_id`, `deposit_address`, `end_to_end_id`, `paid_at`, `sponsor_txid` | Sem a chave Pix nem o CPF por extenso |
 
 | Dado | Classe | Proteção | Retenção |
 |---|---|---|---|
 | Seed | Crítico | Nunca sai do dispositivo | Do usuário |
 | CPF/CNPJ, chave Pix | Pessoal | AES-256-GCM; HMAC para limites; mascarado no painel | A definir |
-| Chave e segredo do Pix2DePix | Credencial do comerciante | AES-256-GCM; nunca devolvidos | Até desconectar |
+| Chave e segredo do Pix2DePix e do DePix App (comerciante) | Credencial do comerciante | AES-256-GCM; nunca devolvidos | Até desconectar |
 | CPF do pagador do comerciante | Pessoal | Não guardado; só a versão mascarada pelo provedor | A definir |
 | Operação | Financeiro | Acesso só pela própria conta | A definir |
 | Auditoria | Interno | Somente inserção, sem dado pessoal | A definir |
@@ -426,10 +468,12 @@ Uma situação final nunca muda. Situação desconhecida do provedor é ignorada
 | `pending` / `unsent` | `pending` | `pending` |
 | `under_review`, `pending_pix2fa`, `will_refund`, `error` | `review` | `error` → `review` |
 | `approved`, `delayed` / `sending` | `processing` | `processing` |
-| `depix_sent` / `sent` | `completed` | `completed` |
+| `depix_sent` / `sent`, `confirmed` (sandbox) | `completed` | `completed` |
 | `refunded` | `refunded` | `refunded` |
 | `canceled` / `cancelled` | `canceled` | `canceled` |
 | `expired` | `expired` | `expired` |
+
+**Checkout do DePix App (comerciante):** situação do DePix App sem tradução: `creating` (só aqui), `pending`, `processing`, `approved`, `completed`, `cancelled`, `expired`, `failed` (recusa ao criar, só aqui). Só avança nessa ordem; `completed`, `cancelled`, `expired` e `failed` são finais.
 
 ## 10. API
 
@@ -438,6 +482,7 @@ Contrato completo: [openapi.yaml](openapi.yaml). Erros em `application/problem+j
 | Método e caminho | Autenticação | Uso |
 |---|---|---|
 | `GET /health` | Nenhuma | API e banco disponíveis |
+| `GET /v1/config` | Nenhuma | `{sandbox}`: se a chave do DePix App é `sk_test_` |
 | `POST /v1/auth/challenge` | Nenhuma | Pede desafio |
 | `POST /v1/auth/session` | Nenhuma | Abre sessão |
 | `DELETE /v1/auth/session` | Sessão | Encerra sessão |
@@ -477,6 +522,20 @@ Contrato completo: [openapi.yaml](openapi.yaml). Erros em `application/problem+j
 | `POST /v1/admin/accounts/:id/status` | Operador `operator` | Bloquear ou liberar, com motivo |
 | `POST /v1/admin/reconcile` | Operador `operator` | Conciliar agora |
 | `GET /v1/admin/audit` | Operador `auditor` | Últimos 200 registros |
+| `GET /v1/admin/depixapp/account` | Operador | Modo, chave mascarada, `/api/me` e se o modo confere |
+| `GET`, `POST /v1/admin/depixapp/verification` | Operador; `POST` só `operator` | Situação e pedido de verificação da conta |
+| `GET /v1/admin/depixapp/webhook-logs`, `/:id` | Operador | 50 últimas entregas; detalhe com corpos |
+| `GET /v1/admin/depixapp/tickets?limit&offset`, `GET /tickets/:id` | Operador | Tickets de suporte e mensagens |
+| `POST /v1/admin/depixapp/tickets`, `/:id/messages`, `/:id/attachments`, `/:id/close`, `/:id/rating` | Operador `operator` | Abrir, responder, anexar, fechar, avaliar |
+| `GET /v1/merchant/depixapp` | Sessão | Comerciante DePix App, ambiente ativo, contas por ambiente (sem segredos) |
+| `POST /v1/merchant/depixapp/credentials`, `DELETE /credentials/:environment`, `PUT /environment` | Sessão | Conectar chave `sk_`, remover, trocar ambiente |
+| `POST /v1/merchant/depixapp/callback`, `PATCH /profile` | Sessão | URL padrão de avisos (só o webhook desta conta) e perfil da loja |
+| `POST /v1/merchant/depixapp/checkouts` | Sessão + `Idempotency-Key` | Checkout Pix ou DePix |
+| `GET /v1/merchant/depixapp/checkouts?status`, `GET /checkouts/:id` | Sessão | Espelho, atualizado consultando até 5 abertos |
+| `POST /v1/merchant/depixapp/checkouts/:id/simulate` | Sessão | Sandbox: simula o pagamento |
+| `GET /v1/merchant/depixapp/unmatched` | Sessão | Pagamentos não casados |
+| `GET`, `POST /v1/merchant/depixapp/products`, `GET`, `PATCH /products/:id`, `POST /products/:id/activate`, `/deactivate`, `POST /products/featured` | Sessão | Produtos e cobranças recorrentes |
+| `POST /v1/webhooks/depixapp-merchant/:merchantId` | `X-DePix-Signature` com o segredo do comerciante | Evento de checkout do comerciante |
 
 **Idempotência:** a mesma `Idempotency-Key` com o mesmo corpo devolve a mesma operação; com outro corpo, 409. A carteira gera uma chave por conjunto de dados e só a troca quando o servidor responde de forma definitiva.
 
@@ -490,7 +549,11 @@ Contrato completo: [openapi.yaml](openapi.yaml). Erros em `application/problem+j
 | `idempotency_conflict` | 409 | Chave reutilizada com outros dados |
 | `not_payable`, `already_paid`, `not_reserved` | 409 | Saque fora de estado para pagar |
 | `amount_limit`, `daily_limit`, `hourly_limit`, `pix_key_owner` | 422 | Limites e regras locais |
-| `payer_velocity_limit`, `amount_out_of_range`, `validation_error`, `provider_refused`, `first_withdraw_tax_number_mismatch` | 422 | Recusa do provedor |
+| `payer_velocity_limit`, `amount_out_of_range`, `validation_error`, `provider_refused` | 422 | Recusa do provedor |
+| `provider_busy` | 503 + `Retry-After` | O DePix App pediu calma (429); tentar depois do tempo indicado |
+| `sandbox` | 409 | Saque de teste: nada é pago na rede |
+| `depixapp_<código>` | 400, 404, 409, 413, 422 ou 502 | Recusa do DePix App no painel ou na área do comerciante (por exemplo `depixapp_ticket_closed`, `depixapp_merchant_required`) |
+| `environment_mismatch` | 400 | O DePix App informa outro ambiente para a chave |
 | `sponsor_invalid_tx` | 422 | Transação do saque não confere; nada foi assinado |
 | `provider_unavailable` | 503 | Provedor fora do ar; nada foi cobrado |
 | `sponsor_unavailable` | 503 | Sem L-BTC livre, orçamento atingido ou Esplora fora do ar |
@@ -507,32 +570,39 @@ Contrato completo: [openapi.yaml](openapi.yaml). Erros em `application/problem+j
 
 ### 11.1 DePix App (pessoa física)
 
-Fonte: documentação enviada pelo responsável em 2/12/2026. Código: `apps/api/src/depixapp.ts`.
+Fonte: documentação enviada pelo responsável em 2/12/2026 e https://depixapp.com/docs (relida em 4/12/2026). Código: `apps/api/src/depixapp.ts`.
 
 | Uso interno | DePix App | Observação |
 |---|---|---|
 | Criar depósito | `POST /api/deposit` | Escopo `wallet_write`; `Idempotency-Key` = id da operação |
 | Criar saque | `POST /api/withdraw` | Modo "você envia"; `refundAddress` = endereço da carteira |
-| Situação | `GET /api/deposits/:id`, `GET /api/withdrawals/:id` | Escopo `wallet_read` |
-| Webhook | `POST /v1/webhooks/depixapp` | `t=<unix>,v1=<HMAC-SHA256 de "t.corpo">` |
+| Situação | `GET /api/deposits/:id`, `GET /api/withdrawals/:id` | Escopo `wallet_read`; guarda `liquid_txid` e `rejection_reasons` |
+| Webhook | `POST /v1/webhooks/depixapp` | `t=<unix>,v1=<HMAC-SHA256 de "t.corpo">`; `X-DePix-Event-Id` deduplica (até 6 tentativas do provedor) |
+| Painel | `/api/me`, `/api/verification`, `/api/webhook-logs`, `/api/tickets` | Mesma chave; `webhook-logs` e `me` exigem perfil de comerciante e `merchant_read` |
 
 Na resposta do saque, a API confere que `depositAmountInCents + fee_cents = totalDepositAmountInCents = valor pedido`; se não conferir, recusa. Sem a saída da taxa (`fee_cents` para `fee_address`, explícita, na mesma transação), **os fundos se perdem**.
 
-Recusas que dependem do usuário viram 422 com mensagem; as que dependem da conta do operador (`key_limit_exceeded`, `account_limit_exceeded`, `insufficient_scope`, 401, 429, 503) viram 503 e ficam no log com código e `request_id`, sem dados pessoais.
+Recusas que dependem do usuário viram 422 com mensagem; as que dependem da conta do operador (`key_limit_exceeded`, `account_limit_exceeded`, `insufficient_scope`, `first_withdraw_tax_number_mismatch`, 401, 503) viram 503 e ficam no log com código, limite (`details.limit`) e `request_id`, sem dados pessoais. `429 rate_limited` e `merchant_rate_limited` viram 503 `provider_busy` com o `Retry-After` do provedor. `409 idempotency_in_flight` é repetido até 3 vezes com a mesma chave, esperando o `retry_after` (no máximo 5 s).
 
-**Taxas citadas pelo provedor:** depósito: 2% + R$ 0,99. Saque: 1% + R$ 1 até R$ 100, 2% acima. A própria documentação diz que são ilustrativas.
+**Sandbox (`sk_test_`):** depósito com Pix falso que não pode ser pago; saque com endereço `SANDBOX-LIQUID-ADDRESS-DO-NOT-PAY`, situação `confirmed` e às vezes sem campos de taxa. O sandbox não envia webhooks `deposit.*` nem `withdraw.*`: a conciliação atualiza.
+
+**Taxas citadas pelo provedor:** depósito: 2% + R$ 0,99. Saque: 1% + R$ 1 até R$ 100, 2% acima. A própria documentação diz que são ilustrativas. A carteira mostra essa estimativa enquanto o usuário digita; o valor exato vem da resposta do provedor.
 
 ### 11.2 Limites do DePix App
 
 | Limite documentado | Efeito |
 |---|---|
 | `wallet_*` descrito como depósito **pessoal** do dono da conta | Atender clientes exige autorização escrita |
-| 2 depósitos e 2 saques por minuto, **por chave** | Vale para todos os usuários juntos |
+| 2 depósitos e 2 saques por minuto, **por chave** (20 por IP) | Vale para todos os usuários juntos: o terceiro pedido no mesmo minuto recebe "tente de novo em N segundos". **Risco de escala** enquanto houver uma só chave do operador |
 | 30 chamadas por minuto por conta | Conciliação limitada a 20 por ciclo |
 | R$ 100 por transação e R$ 500 por dia por chave (padrão) | Ajustável ao criar a chave |
 | Até o primeiro saque concluído, só para o CPF/CNPJ do primeiro depósito | Outro cliente recebe recusa |
 | 2 QRs por CPF a cada 30 min | Mensagem própria na tela |
 | Retenção de até 14 dias conforme o nível da conta | Não prometer depósito instantâneo |
+
+### 11.2.1 DePix App para comerciantes
+
+Cada comerciante conecta a **própria** chave `sk_live_` ou `sk_test_` com `merchant_read` e `merchant_write`, e opcionalmente o Webhook Secret (em "Meu Negócio" no painel da DePix App; a API deles não fornece esse segredo). Limite do provedor: 30 chamadas por minuto por chave nas rotas de comerciante; `PATCH /api/merchants/me` avisa o dono por e-mail e aceita 10 por minuto. Valores de 500 a 600.000 centavos. Na trilha DePix, o pedido só deve ser liberado por `amount_received` e com `is_live` verdadeiro. A carteira exige a URL de avisos em `https`.
 
 ### 11.3 Diferença de custódia entre os dois
 
@@ -700,7 +770,7 @@ Parar a API, preservar logs e banco, trocar segredos e acionar jurídico e encar
 | `DATA_KEY` | Sim | | 64 hex; cifra CPF e chave Pix. Perdê-la torna esses dados ilegíveis |
 | `HMAC_KEY` | Sim | | 64 hex; trocá-la zera a contagem diária por CPF |
 | `WEBHOOK_SECRET` | Sim | | Webhook Secret do DePix App |
-| `DEPIX_API_KEY` | Sim | | `sk_live_…` com `wallet_read` e `wallet_write`; `sk_test_` é recusada |
+| `DEPIX_API_KEY` | Sim | | `sk_live_…` (produção) ou `sk_test_…` (sandbox, nada é pago) com `wallet_read` e `wallet_write`; para o painel mostrar conta e logs, também `merchant_read` |
 | `WEB_ORIGIN` | Sim | | `https://` da carteira (CORS) |
 | `OPERATOR_MNEMONIC` | Sim | | 12 palavras só para pagar taxas da rede |
 | `DEPIX_API_URL` | Não | `https://api.depixapp.com` | |
@@ -791,6 +861,10 @@ A imagem da API aplica as migrações ao iniciar. A da carteira gera o site e a 
 | Evento de webhook `failed` | Painel > Pix2DePix > Eventos: ler o erro e reprocessar |
 | Achado `unknown_remote_charge` | Cobrança paga no provedor sem registro aqui (criada fora do sistema). Conferir com o comerciante |
 | `integrity_error` em cobrança | Ver [11.8](#118-solução-de-problemas-pix2depix) |
+| Usuários recebem "Muitos pedidos ao provedor agora" | Limite de 2 depósitos ou saques por minuto da chave do operador. Painel > Conta DePix App > Suporte para pedir aumento |
+| Painel mostra "modo diferente do prefixo da chave" | A chave configurada não é do ambiente esperado: conferir `DEPIX_API_KEY` |
+| Faixa "Modo de teste" na carteira em produção | `DEPIX_API_KEY` está com `sk_test_`: trocar pela `sk_live_` e reiniciar |
+| Comerciante DePix App sem atualizações | Conferir em Conta se a URL padrão de avisos é a desta conta e se o Webhook Secret foi informado; abrir a lista de cobranças força a consulta |
 
 ### 17.3 Deploy, reversão e backup
 
@@ -810,22 +884,25 @@ Use um banco exclusivo: os testes **apagam** o esquema e só aceitam banco com `
 $env:TEST_DATABASE_URL = 'postgres://USUARIO:SENHA@127.0.0.1:5432/depix_test'; npm test
 ```
 
-| Arquivo | Testes | Cobre |
+| Arquivo | Execuções | Cobre |
 |---|---|---|
-| `apps/api/test/domain.test.ts` | 16 | CPF/CNPJ, chave Pix, endereço, cifragem, situações, configuração |
-| `apps/api/test/api.test.ts` | 38 | Login, depósito, saque, limites, idempotência, concorrência, webhook, conciliação, painel, auditoria |
-| `apps/api/test/depixapp.test.ts` | 14 | Contrato do DePix App, erros, assinatura do webhook |
-| `apps/api/test/sponsor.test.ts` | 13 | Reserva, co-assinatura, pagamento único, tentativas de fraude, orçamento, leitor de transações |
-| `apps/api/test/merchant.test.ts` | 40 | Os 23 cenários da missão Pix2DePix (abaixo) |
+| `apps/api/test/domain.test.ts` | 30 | CPF/CNPJ, chave Pix, endereço, cifragem, situações, configuração (inclusive `sk_test_`) |
+| `apps/api/test/api.test.ts` | 45 | Login, depósito, saque, limites, idempotência, concorrência, webhook (deduplicação, reenvio após falha, txid e motivos), `provider_busy`, conciliação, painel, auditoria |
+| `apps/api/test/depixapp.test.ts` | 32 | Contrato do DePix App, erros, `idempotency_in_flight`, 429, assinatura do webhook |
+| `apps/api/test/sandbox.test.ts` | 6 | Sandbox da pessoa física: modo pela chave, `/v1/config`, marcação, saque nunca pago, limite separado, `confirmed` |
+| `apps/api/test/admin-depixapp.test.ts` | 9 | Painel: chave mascarada, verificação, logs, `Retry-After`, tickets completos, validação antes do provedor, papéis, limite de corpo |
+| `apps/api/test/merchant-depix.test.ts` | 20 | Comerciante via DePix App: conexão, ambiente, callback, checkouts Pix e DePix, idempotência, simulação, isolamento, 429, webhook (assinatura, deduplicação, não casados, entrega real), produtos, cobranças, perfil, CORS |
+| `apps/api/test/sponsor.test.ts` | 14 | Reserva, co-assinatura, pagamento único, tentativas de fraude, orçamento, leitor de transações |
+| `apps/api/test/merchant.test.ts` | 49 | Os 23 cenários da missão Pix2DePix (abaixo) |
 | `apps/api/test/ratelimit.test.ts` | 3 | Webhooks do DePix App e do Pix2DePix fora do limite por IP; demais rotas limitadas |
 | `apps/api/test/esplora.test.ts` | 5 | 429 pausa pelo `Retry-After` sem nova requisição, tempo limite, scan da LWK para no primeiro 429, espera crescente, carteira do operador usa o `ESPLORA_URL` |
-| `apps/web/test/lib.test.ts` | 7 | Cofre, chave de login, valores, restauração |
+| `apps/web/test/lib.test.ts` | 8 | Cofre, chave de login, valores, restauração, taxa estimada do DePix App |
 | `apps/web/test/wallet.test.ts` | 13 | Montagem e assinatura de saque, taxa explícita, troco do operador, endereço não confidencial, endereço fixo do comerciante |
 | `apps/web/test/sync.test.ts` | 6 | Sincronização contra Esplora em 429: erro tratado com `Retry-After`, poucas requisições, nada durante a pausa; espera entre tentativas |
 
-Contagens por bloco de teste; casos parametrizados geram mais execuções. Última execução (3/12/2026): **168 na API e 26 na carteira, todos passando**; `npm audit` sem vulnerabilidades. A suíte da API também passou com 166 de 168 no PGlite da demo; as 2 restantes testam concorrência real, que só o PostgreSQL oferece.
+Contagens por execução, da última rodada (4/12/2026): **213 na API e 27 na carteira, todos passando**; `npm audit` sem vulnerabilidades.
 
-**Demo local** (`npm run demo`, [README](../README.md#demo-local)): API e carteira reais com os simuladores dos testes e PGlite, sem chave nem rede. Conferido em clone limpo (`npm ci` + `npm run demo`). Com `DEMO_ESPLORA_429=30`, a carteira saiu de "Sincronizando…", mostrou o erro com a próxima tentativa respeitando o `Retry-After`, parou após o limite com "Tentar de novo" e fez 20 requisições ao todo (4 rodadas de 5 em paralelo), sem laço.
+**Demo local** (`npm run demo`, [README](../README.md#demo-local)): API e carteira reais com os simuladores dos testes (inclusive o da DePix App, `test/fake-depixapp.ts`) e PGlite, sem chave nem rede. Conferido na tela em 4/12/2026: aba Conta DePix App e suporte (chave mascarada, verificação, ticket aberto e listado) e comerciante DePix App no sandbox (conexão com `sk_test_good`, cobrança Pix de R$ 49,90 simulada até Concluído, cobrança mensal com multa de 2% e juros de 1% e link `/c/prd_…`). Conferido em clone limpo (`npm ci` + `npm run demo`). Com `DEMO_ESPLORA_429=30`, a carteira saiu de "Sincronizando…", mostrou o erro com a próxima tentativa respeitando o `Retry-After`, parou após o limite com "Tentar de novo" e fez 20 requisições ao todo (4 rodadas de 5 em paralelo), sem laço.
 
 **Relatório dos 23 cenários do Pix2DePix** (`merchant.test.ts`, contra o simulador do provedor):
 
@@ -849,11 +926,11 @@ Contagens por bloco de teste; casos parametrizados geram mais execuções. Últi
 
 **Conferência na tela** (3/12/2026), com a API compilada e simuladores locais dos provedores: conexão no sandbox, conta, cobrança simples e com split (R$ 581,47 e R$ 387,64 de um líquido de R$ 969,11, igual ao exemplo da documentação do provedor), pagamento e liberação simulados, saque por valor em DePix até "Pago" e painel com totais, gráfico e tabela. Nenhum erro no console.
 
-**Como os testes evitam a rede:** transações Liquid reais são montadas e assinadas offline, a partir de transações inventadas com saídas explícitas. Um Esplora local usa um cabeçalho de bloco real (`test/fixtures/liquid-tip.json`). O DePix App é imitado por `test/fake-provider.ts`; o Pix2DePix, por `test/fake-pix2depix.ts`, que segue a documentação (ambientes, avanço do sandbox, split, filtros). Ambos só existem nos testes.
+**Como os testes evitam a rede:** transações Liquid reais são montadas e assinadas offline, a partir de transações inventadas com saídas explícitas. Um Esplora local usa um cabeçalho de bloco real (`test/fixtures/liquid-tip.json`). O DePix App é imitado por `test/fake-provider.ts` (depósito e saque) e `test/fake-depixapp.ts` (conta, verificação, logs, tickets, checkouts, produtos, perfil e entrega de webhook assinado); o Pix2DePix, por `test/fake-pix2depix.ts`, que segue a documentação (ambientes, avanço do sandbox, split, filtros). Ambos só existem nos testes.
 
 **Não verificado:**
 
-- chamadas às APIs reais do DePix App e do Pix2DePix, inclusive o sandbox real (o verificador `npm run p2d:sandbox` está pronto, falta a chave);
+- chamadas às APIs reais do DePix App e do Pix2DePix, inclusive os sandboxes reais (o verificador `npm run p2d:sandbox` está pronto, falta a chave). Os formatos do DePix App para checkouts, produtos, tickets e logs seguem a documentação pública, que não detalha o corpo de sucesso de `POST /api/verification` nem como obter o Webhook Secret pela API;
 - transmissão na rede principal;
 - um saque real de ponta a ponta;
 - Docker em execução nesta máquina (sem daemon; `docker compose config` conferido, imagens montadas no CI);
@@ -870,7 +947,7 @@ Contagens por bloco de teste; casos parametrizados geram mais execuções. Últi
 | 05 | Webhook é só aviso; a situação vem da consulta | Confiar no corpo | Uma chamada a mais |
 | 06 | Conciliação periódica, 20 por ciclo | Só webhook | Limite de 30 chamadas por minuto do provedor |
 | 07 | AES-256-GCM em CPF e chave Pix; HMAC separado para limites | Só cifrar o disco | Rotação exige migração |
-| 08 | Carteira e DePix App só em produção; o provedor falso existe só nos testes | Modo de teste | Toda verificação manual da pessoa física é com dinheiro real |
+| 08 | ~~Carteira e DePix App só em produção~~ Substituído pelo ADR-23 em 4/12/2026 | Modo de teste | |
 | 09 | LWK (WASM) na carteira e na API | Implementar do zero | Biblioteca em versão 0.x |
 | 10 | O operador paga a taxa da rede dos saques na transação do usuário ([seção 12](#12-taxa-da-rede-paga-pelo-operador)) | Enviar L-BTC ao usuário; usuário comprar L-BTC | Saldo do operador público; seed quente na API |
 | 11 | Seed cifrada por senha no navegador | Passkey | Navegador comprometido expõe a seed ao desbloquear |
@@ -885,6 +962,10 @@ Contagens por bloco de teste; casos parametrizados geram mais execuções. Últi
 | 20 | Um portão por Esplora que embrulha o `fetch` global (a LWK não aceita cliente HTTP próprio): pausa pelo `Retry-After`, tempo limite, e pedidos de um scan abandonado não chegam à rede | Limite só no intervalo entre sincronizações | O portão depende de a LWK usar o `fetch` global, conferido na 0.20 |
 | 21 | Webhooks fora do limite por IP (`@SkipThrottle`) | Limite maior só para eles | Rajada com assinatura inválida custa uma verificação HMAC cada |
 | 22 | Demo com PGlite embutido e simuladores dos testes | Exigir Docker ou PostgreSQL | PGlite atende uma conexão por vez; concorrência real só com `DEMO_DATABASE_URL` |
+| 23 | Sandbox da pessoa física escolhido pelo prefixo da chave (`sk_test_`), sem variável separada; operações marcadas e limite diário próprio | Variável `DEPIX_ENV` | Uma chave de teste em produção vira modo de teste inteiro; a faixa na carteira e o aviso no log deixam isso visível |
+| 24 | Comerciante via DePix App com a chave dele, como no Pix2DePix (ADR-13); só os checkouts criados aqui são espelhados; produtos e cobranças ficam no DePix App | Espelhar tudo; usar a chave do operador | Vendas por link de produto aparecem só nas estatísticas do produto |
+| 25 | Deduplicação do webhook gravada só após processar | Gravar ao receber | Duas entregas simultâneas podem consultar duas vezes; a consulta é idempotente |
+| 26 | Corpo JSON limitado a 100 kB, com exceção só para a rota de anexo | Limite global maior | Nenhum |
 
 ## 20. Conformidade
 
@@ -915,6 +996,10 @@ As fontes regulatórias abaixo são **secundárias** e **exigem parecer jurídic
 | RF-17 | `p2d-events.ts` | `merchant.test.ts` |
 | RF-18 | `admin-p2d.ts`, `apps/web/components/admin-p2d.tsx` | `merchant.test.ts` |
 | RF-19 | `liquid-chain.ts` | `merchant.test.ts` |
+| RF-20 | `depixapp.ts`, `operations.ts`, `webhooks.ts`, `apps/web/app/page.tsx` | `depixapp.test.ts`, `api.test.ts`, `lib.test.ts` |
+| RF-21 | `config.ts`, `app.ts`, `operations.ts`, `sponsor.ts`, `status.ts` | `sandbox.test.ts`, `domain.test.ts` |
+| RF-22 | `admin-depixapp.ts`, `apps/web/components/admin-depixapp.tsx` | `admin-depixapp.test.ts` |
+| RF-23 | `merchant-depix.ts`, `apps/web/components/merchant-depix.tsx` | `merchant-depix.test.ts` |
 
 ## 22. Histórico de alterações
 
@@ -922,6 +1007,7 @@ Mais recente primeiro.
 
 | Data | Alteração |
 |---|---|
+| 4/12/2026 | Tudo da documentação do DePix App, menos `/api/agents/*`: txid do saque e motivos de recusa (migração 007), `idempotency_in_flight` repetido, 429 como `provider_busy` com `Retry-After`, webhook deduplicado por `X-DePix-Event-Id`, taxa estimada na carteira; sandbox `sk_test_` para pessoa física (ADR-23, substitui o ADR-08); painel com conta, verificação, logs de webhook e tickets; comerciante via DePix App com checkouts Pix e DePix, produtos, cobranças recorrentes com multa e juros e webhook próprio (migração 008, ADR-24); CORS passa a permitir PUT e PATCH (o PUT da área do comerciante era barrado no navegador); corpo JSON limitado a 100 kB salvo anexos (ADR-26); demo com simulador da DePix App e `DEMO_WEB_ORIGIN` |
 | 3/12/2026 | Correções da revisão: sincronização da carteira com tempo limite, `Retry-After`, espera crescente e limite de tentativas (ADR-20); webhooks fora do limite por IP (ADR-21); Esplora do operador e do monitoramento pelo mesmo portão; `ESPLORA_URL`, `NEXT_PUBLIC_ESPLORA_URL`, `P2D_*`, `SPONSOR_*` e `RATE_LIMIT_PER_MINUTE` no Docker; `npm run demo` sem chaves (ADR-22); endereço fixo da carteira para cadastrar como padrão no Pix2DePix; Copiar com alternativa; job de imagens no CI |
 | 3/12/2026 | Novo `docs/PROJETO.md`: visão geral em linguagem direta, inventário, linha do tempo do que foi feito, revisão e próximos passos. Este documento segue como referência técnica |
 | 3/12/2026 | Guia completo do comerciante na tela de conexão e na aba Conta e configurações |

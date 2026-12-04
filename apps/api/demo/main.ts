@@ -13,6 +13,7 @@ import { migrate } from '../src/migrate.js';
 import { createOperator } from '../src/operators.js';
 import { Pix2DepixClient } from '../src/pix2depix.js';
 import { DB } from '../src/tokens.js';
+import { FakeDepixApp } from '../test/fake-depixapp.js';
 import { FakePix2Depix } from '../test/fake-pix2depix.js';
 import { FakeProvider } from '../test/fake-provider.js';
 import { FakeEsplora, newWallet } from '../test/liquid.js';
@@ -36,6 +37,10 @@ await esplora.start(ESPLORA_PORT);
 if (process.env.DEMO_ESPLORA_429) esplora.rateLimited = Number(process.env.DEMO_ESPLORA_429);
 const p2d = new FakePix2Depix();
 await p2d.start();
+// DePix App beyond deposits and withdrawals: panel (account, tickets, webhook logs) and the merchant area.
+const depixApp = new FakeDepixApp();
+await depixApp.start();
+depixApp.addKey('sk_live_DEMO_SEM_VALOR', { live: true, merchantId: null, slug: '', name: 'Operador demo' });
 
 // 3. The API. Every secret is random and lives only in this process; the DePix App key only has the required shape.
 const config = loadConfig({
@@ -43,8 +48,10 @@ const config = loadConfig({
   WEBHOOK_SECRET: randomBytes(24).toString('hex'), DEPIX_API_KEY: 'sk_live_DEMO_SEM_VALOR', WEB_ORIGIN: 'https://demo.invalid',
   OPERATOR_MNEMONIC: newWallet().words, ESPLORA_URL: esplora.url, PORT: String(API_PORT), LOG_LEVEL: 'warn',
 });
-// The real config only accepts an https origin; the demo page is served over http on this computer.
-config.webOrigin = `http://localhost:${WEB_PORT}`;
+// The real config only accepts https; the demo page and the DePix App stand-in are served over http on this computer.
+// DEMO_WEB_ORIGIN=http://127.0.0.1:3000 when another program holds localhost:3000 on IPv6.
+config.webOrigin = process.env.DEMO_WEB_ORIGIN ?? `http://localhost:${WEB_PORT}`;
+config.depixApiUrl = depixApp.url;
 const app = await createApp(config, new FakeProvider(), (key) => new Pix2DepixClient(p2d.url, key, { sleep: async () => {} }));
 await app.listen(API_PORT, '127.0.0.1');
 const panelToken = await createOperator(app.get(DB), 'demo', 'operator');
@@ -65,9 +72,9 @@ createServer(async (q, r) => {
 
 console.log(`
 Demo local pronta (nada aqui e real nem sai deste computador):
-  Carteira:  http://localhost:${WEB_PORT}
-  Painel:    http://localhost:${WEB_PORT}/painel  token do operador: ${panelToken}
+  Carteira:  ${config.webOrigin}
+  Painel:    ${config.webOrigin}/painel  token do operador: ${panelToken}
   API:       http://localhost:${API_PORT}   Esplora simulado: ${esplora.url}${esplora.rateLimited !== undefined ? `  (respondendo 429, Retry-After ${esplora.rateLimited} s)` : ''}
   Banco:     ${process.env.DEMO_DATABASE_URL ? 'DEMO_DATABASE_URL' : 'PGlite em memoria (apagado ao sair)'}
-Area do comerciante: chaves do simulador Pix2DePix p2d_test_good (sandbox) e p2d_live_good (producao simulada).
+Area do comerciante: Pix2DePix p2d_test_good / p2d_live_good; DePix App sk_test_good / sk_live_good (simuladores).
 Ctrl+C para sair.`);

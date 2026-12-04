@@ -41,9 +41,11 @@ export function AdminDepixApp({ token }: { token: string }) {
   const load = useCallback(async () => {
     // Each part on its own: a key without merchant access still shows tickets and verification.
     const part = async <T,>(fn: () => Promise<T>, set: (v: T) => void) => { try { set(await fn()); } catch (e) { setMessage(e instanceof Error ? e.message : 'Erro'); } };
-    await part(() => api<Account>('/account'), setAccount);
+    let me: Account | undefined;
+    await part(async () => (me = await api<Account>('/account')), setAccount);
     await part(() => api<Verification>('/verification'), setVerification);
-    await part(() => api<Log[]>('/webhook-logs'), setLogs);
+    // Webhook logs need a merchant profile (merchant_read): skipped when the key has none.
+    if (me?.me) await part(() => api<Log[]>('/webhook-logs'), setLogs);
     await part(async () => (await api<{ tickets: Ticket[] }>('/tickets?limit=50')).tickets, setTickets);
   }, [api]);
   useEffect(() => { load(); }, [load]);

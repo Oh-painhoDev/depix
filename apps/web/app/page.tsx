@@ -6,6 +6,7 @@ import { centsToSats, depositFeeCents, formatCents, formatSats, parseCents, pars
 import { open, seal, type Box } from '../lib/vault';
 import { newMnemonic, nextSyncDelay, openWallet, SyncError, type Wallet } from '../lib/wallet';
 import { MerchantArea } from '../components/merchant';
+import { MerchantDepixArea } from '../components/merchant-depix';
 import { Copyable, field, Send, text, type Api } from '../components/ui';
 
 const STORE = 'depix-wallet';
@@ -189,7 +190,7 @@ function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
   if (selected) return <Detail op={selected} wallet={wallet} api={api} onBack={back} />;
   if (screen === 'deposit' || screen === 'withdraw') return <PixForm kind={screen} wallet={wallet} api={api} onDone={setSelected} onBack={back} />;
   if (screen === 'send') return <Send wallet={wallet} onBack={back} />;
-  if (screen === 'merchant') return <MerchantArea wallet={wallet} api={api} onBack={back} />;
+  if (screen === 'merchant') return <MerchantHub wallet={wallet} api={api} onBack={back} />;
   if (screen === 'receive') return <section><h1>Receber DePix</h1><Copyable value={wallet.address()} qr /><p className="soft">Envie só DePix ou L-BTC pela rede Liquid. Outras redes e moedas se perdem.</p><button className="alt" onClick={back}>Voltar</button></section>;
   return (
     <>
@@ -219,6 +220,22 @@ function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
       ))}</ul></section>}
       <button className="alt" onClick={lock}>Bloquear</button>
     </>
+  );
+}
+
+/** Two ways to sell: Pix2DePix or the DePix App, each with the merchant's own account and key. */
+function MerchantHub({ wallet, api, onBack }: { wallet: Wallet; api: Api; onBack: () => void }) {
+  const [provider, setProvider] = useState<'p2d' | 'depix'>();
+  if (provider === 'p2d') return <MerchantArea wallet={wallet} api={api} onBack={() => setProvider(undefined)} />;
+  if (provider === 'depix') return <MerchantDepixArea wallet={wallet} api={api} onBack={() => setProvider(undefined)} />;
+  return (
+    <section>
+      <h1>Área do comerciante</h1>
+      <p>Escolha por onde vender. Nos dois casos você usa a sua própria conta e chave, e o dinheiro não passa por este sistema.</p>
+      <button style={{ width: '100%' }} onClick={() => setProvider('depix')}>DePix App: links de pagamento, produtos e cobranças recorrentes (Pix ou DePix)</button>
+      <button style={{ width: '100%', marginTop: '.5rem' }} onClick={() => setProvider('p2d')}>Pix2DePix: cobranças Pix com split e saques</button>
+      <button className="alt" style={{ marginTop: '.5rem' }} onClick={onBack}>Voltar</button>
+    </section>
   );
 }
 

@@ -2,7 +2,7 @@
 
 Este documento explica o projeto inteiro em linguagem direta: o que ele é, o que já existe, como cada parte funciona, tudo o que foi feito até aqui e o que ainda falta. Para detalhes técnicos (tabelas, rotas, variáveis, decisões de arquitetura), o documento de referência é [DOCUMENTACAO.md](DOCUMENTACAO.md). O contrato da API está em [openapi.yaml](openapi.yaml).
 
-Situação em 3/12/2026: **código pronto e testado, ainda não implantado e nunca usado com dinheiro real.**
+Situação em 4/12/2026: **código pronto e testado, ainda não implantado e nunca usado com dinheiro real.**
 
 ## Sumário
 
@@ -27,9 +27,9 @@ Situação em 3/12/2026: **código pronto e testado, ainda não implantado e nun
 **O que é:** uma carteira digital de **DePix**, um ativo da rede Liquid que vale R$ 1,00 por unidade. Funciona no navegador do celular ou do computador e pode ser instalada como aplicativo.
 
 **Para quem:**
-- **Pessoa física:** deposita reais por Pix e recebe DePix, guarda, envia, recebe e saca de volta para uma chave Pix.
-- **Comerciante:** cobra clientes por Pix e recebe DePix na própria conta do Pix2DePix, com divisão automática (split), saques e um ambiente de teste.
-- **Equipe interna:** painel para acompanhar operações, conciliar, bloquear contas e ver os números do Pix2DePix.
+- **Pessoa física:** deposita reais por Pix e recebe DePix, guarda, envia, recebe e saca de volta para uma chave Pix. Vê as taxas antes de confirmar e pode usar um modo de teste (chave `sk_test_`), em que nada é pago.
+- **Comerciante:** escolhe o provedor. Pela **DePix App**, com a própria chave: checkouts Pix ou DePix, links de pagamento, produtos e cobranças recorrentes com multa e juros. Pelo **Pix2DePix**, com a própria conta: cobranças com divisão automática (split) e saques. Os dois têm ambiente de teste e de produção.
+- **Equipe interna:** painel para acompanhar operações, conciliar, bloquear contas, ver os números do Pix2DePix e cuidar da conta DePix App do operador (verificação, entregas de webhook e tickets de suporte).
 
 **Princípio central:** o sistema é **não custodial**. As chaves de cada carteira ficam só no aparelho do usuário, e o servidor nunca guarda saldo de ninguém. O único dinheiro do operador é uma pequena reserva de L-BTC para pagar a taxa da rede nos saques.
 
@@ -37,13 +37,13 @@ Situação em 3/12/2026: **código pronto e testado, ainda não implantado e nun
 
 | Item | Quantidade |
 |---|---|
-| Módulos da API | 29 arquivos (cerca de 2.400 linhas) |
-| Telas e bibliotecas da carteira | 13 arquivos (cerca de 1.600 linhas) |
-| Migrações do banco | 6 |
-| Operações da API documentadas | 43, em 39 caminhos |
-| Requisitos funcionais | 19 (RF-01 a RF-19) |
-| Decisões de arquitetura registradas | 22 (ADR-01 a ADR-22) |
-| Testes automatizados | 168 na API e 26 na carteira, todos passando |
+| Módulos da API | 31 arquivos (cerca de 3.000 linhas) |
+| Telas e bibliotecas da carteira | 15 arquivos (cerca de 2.100 linhas) |
+| Migrações do banco | 8 |
+| Operações da API documentadas | 75, em 66 caminhos |
+| Requisitos funcionais | 23 (RF-01 a RF-23) |
+| Decisões de arquitetura registradas | 26 (ADR-01 a ADR-26) |
+| Testes automatizados | 213 na API e 27 na carteira, todos passando |
 
 **Stack:** API em NestJS (Node 26, TypeScript) com PostgreSQL 17; carteira em Next.js 16 exportado como site estático, com a biblioteca LWK (Liquid Wallet Kit) da Blockstream; implantação com Docker e nginx; CI no GitHub Actions.
 
@@ -64,7 +64,7 @@ flowchart LR
   PN -->|HTTPS| A
   W -->|saldo e transmissão| E[Rede Liquid via Esplora]
   A --> D[(PostgreSQL)]
-  A -->|Pix da pessoa física| X[DePix App]
+  A -->|Pix da pessoa física, painel<br/>e comerciante com chave dele| X[DePix App]
   A -->|Pix do comerciante, chave dele| Y[Pix2DePix]
   X -->|avisos assinados| A
   Y -->|avisos assinados| A
@@ -78,9 +78,21 @@ flowchart LR
 3. **Deposita:** informa o valor e o CPF; recebe um Pix copia e cola; paga no banco; o DePix App envia o DePix para a carteira.
 4. **Saca:** informa valor, CPF e chave Pix; o DePix App devolve um endereço; a carteira assina a transação com o DePix e o operador assina a parte da taxa da rede; o Pix cai na chave.
 5. **Envia e recebe DePix** diretamente pela rede Liquid.
+6. **Vê o detalhe de cada operação:** taxas estimadas antes de confirmar, motivo da recusa quando o provedor recusa e o identificador da transação na rede quando o saque é concluído.
+
+Com uma chave `sk_test_` no servidor, tudo isso roda no sandbox da DePix App: a carteira mostra uma faixa de teste, nada é pago e enviar DePix fica escondido.
 
 ### 2.2 Comerciante
 
+Ao abrir a área do comerciante, ele escolhe **DePix App** ou **Pix2DePix**.
+
+**Pela DePix App:**
+1. **Conecta a chave:** cola a chave `sk_test_` ou `sk_live_` e o segredo do webhook do painel dele na DePix App. A chave é conferida e guardada cifrada.
+2. **Cobra:** cria um checkout Pix (QR) ou DePix (endereço Liquid) e envia o link ao cliente. No sandbox, um botão simula o pagamento.
+3. **Vende com links:** cadastra produtos com preço fixo e cobranças com vencimento, recorrência (semanal a anual), multa e juros; cada um tem um link de pagamento.
+4. **Acompanha:** a situação do checkout é confirmada na DePix App; pagamentos que não batem com nenhum checkout ficam numa lista própria.
+
+**Pelo Pix2DePix:**
 1. **Conecta a conta Pix2DePix:** cola a chave de API e o segredo do webhook, primeiro do sandbox (teste) e depois de produção. A chave é conferida no provedor e guardada cifrada.
 2. **Cobra:** cria a cobrança (com split opcional), mostra o QR ao cliente, o cliente paga.
 3. **Aguarda a liberação:** o Pix2DePix segura o valor por cerca de 24 h (antifraude). Só quando a cobrança fica **Liberada** o produto deve ser entregue.
@@ -89,9 +101,10 @@ flowchart LR
 
 ### 2.3 Equipe interna
 
-O painel em `/painel` tem duas abas:
+O painel em `/painel` tem três abas:
 - **Pix pessoa física:** operações, trilha de cada uma, conciliação manual, bloqueio e liberação de contas.
 - **Pix2DePix:** totais por ambiente (recebido, aguardando, liberado, taxas, saques, splits, falhas), gráfico de 30 dias, tabela de cobranças com filtros, eventos de webhook com reprocessamento e achados da reconciliação.
+- **DePix App:** a chave em uso (só o começo e o fim), se o modo bate com o da DePix App, a verificação da conta, as últimas entregas de webhook e os tickets de suporte (abrir, responder, anexar arquivo, fechar e avaliar).
 
 O acesso é por token de operador, com três papéis: suporte (consulta), operador (ações) e auditor (trilha completa).
 
@@ -102,12 +115,15 @@ O acesso é por token de operador, com três papéis: suporte (consulta), operad
 | Função | Pessoa física | Comerciante | Equipe |
 |---|---|---|---|
 | Criar e restaurar carteira | Sim | Sim (a mesma carteira) | |
-| Depositar por Pix | Sim (DePix App) | Cobrar clientes (Pix2DePix) | |
-| Sacar para Pix | Sim | Sim, por valor do Pix ou de DePix | |
+| Depositar por Pix | Sim (DePix App) | Cobrar clientes (DePix App ou Pix2DePix) | |
+| Sacar para Pix | Sim | Sim (Pix2DePix), por valor do Pix ou de DePix | |
 | Taxa da rede paga pelo operador | Sim | Sim, em produção | |
 | Enviar e receber DePix | Sim | Sim | |
-| Split entre endereços | | Sim, 2 a 10 destinos | |
-| Ambiente de teste | | Sim (sandbox) | Filtro por ambiente |
+| Split entre endereços | | Sim (Pix2DePix), 2 a 10 destinos | |
+| Links de pagamento, produtos e cobranças recorrentes | | Sim (DePix App) | |
+| Ambiente de teste | Sim (chave `sk_test_`) | Sim (sandbox nos dois provedores) | Filtro por ambiente |
+| Ver taxas antes de confirmar | Sim | | |
+| Tickets de suporte da DePix App | | | Sim |
 | Histórico | Sim | Sim, por ambiente | Tabelas com filtros |
 | Guia na tela | | Sim | |
 | Conciliar, bloquear, auditar | | | Sim |
@@ -119,13 +135,15 @@ O acesso é por token de operador, com três papéis: suporte (consulta), operad
 
 | Integração | Para quê | Situação |
 |---|---|---|
-| **DePix App** (`api.depixapp.com`) | Depósito e saque Pix da pessoa física | Implementado e testado contra simulador. Falta chave `sk_live_` e autorização para atender clientes |
+| **DePix App** (`api.depixapp.com`) | Depósito e saque Pix da pessoa física (produção e sandbox); checkouts, produtos e cobranças do comerciante com a chave dele; conta, verificação, logs de webhook e suporte no painel | Implementado e testado contra simulador. Falta chave `sk_live_` e autorização para atender clientes. As rotas `/api/agents/*` ficaram de fora |
 | **Pix2DePix** (`apiv2.pix2depix.com`) | Cobranças, split e saques do comerciante | Implementado e testado contra simulador. Verificador do sandbox real pronto (`npm run p2d:sandbox`); falta a chave |
 | **Rede Liquid** via **LWK** | Carteira: endereços, saldo, montagem e assinatura de transações | Implementado; assinatura conferida offline com transações reais da rede principal |
 | **Esplora** (Blockstream, público) | Saldo, histórico e transmissão; acompanhamento de confirmações | Implementado; sujeito a limite de uso (ver [seção 11](#11-revisão-problemas-conhecidos)) |
 | **DePix** (ativo `02f22f…5189`, 8 casas) | O dinheiro em si | Identificador conferido no registro público de ativos da Liquid |
 
-**Por que dois provedores Pix?** O DePix App permite informar, a cada depósito, o endereço da carteira do usuário, então serve à pessoa física sem custódia. O Pix2DePix entrega o DePix no endereço da conta do comerciante, por isso só é usado com a conta **do próprio comerciante**. Usar uma conta do operador para todos faria o sistema guardar dinheiro de terceiros.
+**Por que dois provedores Pix?** O DePix App permite informar, a cada depósito, o endereço da carteira do usuário, então serve à pessoa física sem custódia. O Pix2DePix entrega o DePix no endereço da conta do comerciante, por isso só é usado com a conta **do próprio comerciante**. Usar uma conta do operador para todos faria o sistema guardar dinheiro de terceiros. Pelo mesmo motivo, o comerciante que cobra pela DePix App usa a **chave dele**, nunca a do operador.
+
+**Limite da DePix App:** 2 depósitos por minuto por chave. Como todas as pessoas físicas usam a chave do operador, esse limite vale para todas juntas; acima dele a carteira recebe "tente de novo em N segundos" (ver [seção 11](#11-revisão-problemas-conhecidos)).
 
 ---
 
@@ -151,8 +169,10 @@ O acesso é por token de operador, com três papéis: suporte (consulta), operad
 | `config.ts` | Lê e valida as variáveis de ambiente; recusa iniciar com configuração inválida |
 | `auth.ts` | Desafio, sessão de 1 h e proteção das rotas do usuário |
 | `operations.ts` | Depósito, saque e histórico da pessoa física; limites e idempotência |
-| `depixapp.ts`, `provider.ts` | Cliente do DePix App e verificação dos avisos dele |
-| `webhooks.ts` | Recebe os avisos do DePix App |
+| `depixapp.ts`, `provider.ts` | Cliente do DePix App (erros, `Retry-After`, nova tentativa em `idempotency_in_flight`) e verificação dos avisos dele |
+| `webhooks.ts` | Recebe os avisos do DePix App, sem processar o mesmo aviso duas vezes |
+| `admin-depixapp.ts` | Aba DePix App do painel: conta, verificação, logs de webhook e tickets |
+| `merchant-depix.ts` | Comerciante pela DePix App: chave dele, checkouts, produtos, cobranças e avisos |
 | `reconciler.ts` | Conciliação periódica, a cada 60 s |
 | `sponsor.ts`, `liquid-tx.ts` | Taxa da rede paga pelo operador: reserva de moeda, conferência e co-assinatura |
 | `merchant.ts` | Área do comerciante: credenciais por ambiente, cobranças, split, saques, liquidação, reconciliação |
@@ -177,6 +197,8 @@ O acesso é por token de operador, com três papéis: suporte (consulta), operad
 | `004_fee_sponsor.sql` | Transação de cada saque e moedas do operador |
 | `005_merchant.sql` | Comerciante, cobranças e saques |
 | `006_pix2depix_complete.sql` | Ambientes, split, liquidações, eventos de webhook, transações Liquid, reconciliação |
+| `007_depixapp_complete.sql` | Identificador da transação, motivos de recusa e marca de sandbox nas operações; registro dos avisos já processados |
+| `008_depixapp_merchant.sql` | Comerciante pela DePix App: chaves cifradas, checkouts e pagamentos sem checkout |
 
 Nenhuma migração apaga dados de usuários.
 
@@ -186,9 +208,11 @@ Nenhuma migração apaga dados de usuários.
 |---|---|
 | `app/page.tsx` | Todas as telas da carteira |
 | `app/painel/page.tsx` | Painel interno |
-| `components/merchant.tsx` | Área do comerciante |
+| `components/merchant.tsx` | Área do comerciante pelo Pix2DePix |
+| `components/merchant-depix.tsx` | Área do comerciante pela DePix App: checkouts, produtos, cobranças e conta |
 | `components/merchant-guide.tsx` | Guia do comerciante na tela |
 | `components/admin-p2d.tsx` | Aba Pix2DePix do painel |
+| `components/admin-depixapp.tsx` | Aba DePix App do painel |
 | `components/ui.tsx` | Envio assinado com proteção contra pagar duas vezes; copiar e QR |
 | `lib/wallet.ts` | Carteira LWK: endereços, saldo, sincronização com tempo limite e espera, montagem e assinatura |
 | `lib/vault.ts`, `lib/auth.ts` | Cofre das 12 palavras e chave de login |
@@ -201,7 +225,10 @@ Nenhuma migração apaga dados de usuários.
 |---|---|
 | `apps/api/test/api.test.ts` | Pessoa física de ponta a ponta |
 | `apps/api/test/domain.test.ts` | Validações, cifragem, estados, configuração |
-| `apps/api/test/depixapp.test.ts` | Contrato com o DePix App |
+| `apps/api/test/depixapp.test.ts` | Contrato com o DePix App, erros 409/429/503 e avisos repetidos |
+| `apps/api/test/sandbox.test.ts` | Pessoa física com chave `sk_test_` |
+| `apps/api/test/admin-depixapp.test.ts` | Aba DePix App do painel |
+| `apps/api/test/merchant-depix.test.ts` | Comerciante pela DePix App |
 | `apps/api/test/sponsor.test.ts` | Taxa da rede paga pelo operador e tentativas de fraude |
 | `apps/api/test/merchant.test.ts` | Os 23 cenários do Pix2DePix |
 | `apps/api/test/ratelimit.test.ts`, `esplora.test.ts` | Avisos fora do limite por IP; Esplora com 429, tempo limite e espera crescente |
@@ -215,7 +242,8 @@ Nenhuma migração apaga dados de usuários.
 - **Chaves dos usuários:** nunca saem do aparelho. O cofre usa PBKDF2 com 600.000 iterações e AES-256-GCM.
 - **Login:** chave Ed25519 derivada das palavras; desafio de uso único; sessão de 1 h.
 - **Dados pessoais:** CPF e chave Pix da pessoa física cifrados no banco; CPF do pagador do comerciante **não é guardado**, só a versão mascarada do provedor; nada disso vai para os logs.
-- **Credenciais do comerciante:** chave e segredo do Pix2DePix cifrados e nunca devolvidos pela API.
+- **Credenciais do comerciante:** chaves e segredos do Pix2DePix e da DePix App cifrados e nunca devolvidos pela API.
+- **Painel:** mostra só o começo e o fim da chave da DePix App; mensagens de erro da DePix App não são repassadas (podem conter dados pessoais); anexos de tickets vão direto ao suporte e não ficam guardados.
 - **Dinheiro:** nenhuma cobrança ou saque é duplicado por clique repetido ou queda de conexão; um saque nunca é pago duas vezes, nem de outro aparelho.
 - **Taxa da rede:** a API só assina a parte dela depois de conferir que a transação gasta apenas a moeda reservada, devolve o troco e paga o saque certo; há teto por saque e por dia.
 - **Avisos dos provedores:** assinatura conferida em tempo constante, prazo de 5 minutos, deduplicação; a situação sempre é confirmada consultando o provedor.
@@ -229,7 +257,7 @@ Riscos que continuam abertos estão na [seção 11](#11-revisão-problemas-conhe
 
 ## 7. O que foi feito: linha do tempo
 
-Todas as etapas ocorreram entre 2 e 3/12/2026.
+Todas as etapas ocorreram entre 2 e 4/12/2026.
 
 | # | Etapa | O que foi entregue |
 |---|---|---|
@@ -246,6 +274,7 @@ Todas as etapas ocorreram entre 2 e 3/12/2026.
 | 11 | **Guia na tela** | Guia completo do comerciante na conexão e na conta |
 | 12 | **Execução e revisão** | Sistema rodado de ponta a ponta localmente; revisão geral com 6 problemas encontrados |
 | 13 | **Correções da revisão** | Os 6 problemas resolvidos e testados, `npm run demo` conferido em clone limpo, CI com imagens Docker; enviado ao GitHub em branch próprio |
+| 14 | **DePix App completo** (4/12) | Tudo da documentação da DePix App, menos `/api/agents/*`: sandbox `sk_test_` para pessoa física, taxas na tela, motivos de recusa, txid do saque, erros 409/429/503 com `Retry-After`, avisos sem repetição; aba DePix App no painel; comerciante pela DePix App com checkouts, produtos e cobranças recorrentes; simulador na demo |
 
 Cada etapa também está registrada no histórico de [DOCUMENTACAO.md](DOCUMENTACAO.md#22-histórico-de-alterações).
 
@@ -262,7 +291,8 @@ Cada etapa também está registrada no histórico de [DOCUMENTACAO.md](DOCUMENTA
 | Avisos dos provedores tratados só como aviso | Corpo de aviso pode ser forjado; a verdade vem da consulta ao provedor |
 | Nunca reenviar sozinho ao DePix App após falha; no Pix2DePix, repetir com o mesmo identificador | O DePix App não garante criação única; o Pix2DePix garante |
 | Fila de avisos dentro do próprio PostgreSQL | Sem serviço extra para manter |
-| Carteira e DePix App só em produção; sandbox apenas na área do comerciante | Decisão do responsável, com o sandbox pedido depois para o Pix2DePix |
+| Pessoa física em produção (`sk_live_`) e também em sandbox (`sk_test_`), escolhido pela chave | Pedido do responsável em 4/12/2026; antes era só produção. No sandbox nada é pago e a carteira avisa |
+| Comerciante pela DePix App com a chave dele | Mesma regra do Pix2DePix: o operador não recebe dinheiro de terceiros |
 | Uma documentação de referência única | Evita documentos divergentes |
 
 A lista completa, com alternativas e riscos aceitos, está na [seção 19 da referência](DOCUMENTACAO.md#19-decisões-de-arquitetura-adrs).
@@ -271,14 +301,14 @@ A lista completa, com alternativas e riscos aceitos, está na [seção 19 da ref
 
 ## 9. Qualidade: testes e verificações
 
-**Automatizados (última execução em 3/12/2026):** 168 testes na API e 26 na carteira, todos passando; nenhuma vulnerabilidade conhecida nas dependências; os dois builds compilam.
+**Automatizados (última execução em 4/12/2026):** 213 testes na API e 27 na carteira, todos passando; nenhuma vulnerabilidade conhecida nas dependências; os dois builds compilam.
 
 **Como os testes funcionam sem rede:** as transações Liquid são montadas e assinadas offline a partir de transações inventadas; um servidor Esplora local responde com um cabeçalho de bloco real; DePix App e Pix2DePix são imitados por simuladores que seguem a documentação deles. Os simuladores existem só nos testes.
 
-**Conferido na tela:** criação de carteira, login, depósito, endereço de recebimento, área do comerciante (sandbox, cobrança simples e com split, pagamento e liberação simulados, saque até "Pago"), guia na tela do celular e painel com totais, gráfico e tabelas. Na demo com o Esplora respondendo 429: a carteira mostra o erro, espera o `Retry-After`, para após 5 falhas com "Tentar de novo" e não entra em laço. Endereço do comerciante copiado na conta e no guia.
+**Conferido na tela:** criação de carteira, login, depósito, endereço de recebimento, área do comerciante (sandbox, cobrança simples e com split, pagamento e liberação simulados, saque até "Pago"), guia na tela do celular e painel com totais, gráfico e tabelas. Na demo com o Esplora respondendo 429: a carteira mostra o erro, espera o `Retry-After`, para após 5 falhas com "Tentar de novo" e não entra em laço. Endereço do comerciante copiado na conta e no guia. Em 4/12, com o simulador da DePix App: aba DePix App do painel (chave mascarada, verificação, ticket aberto e listado); comerciante pela DePix App (chave `sk_test_` conectada, checkout Pix de R$ 49,90 simulado até "Concluído", cobrança mensal de R$ 100 com multa e juros e link de pagamento).
 
 **Ainda não verificado:**
-- chamadas às APIs reais do DePix App e do Pix2DePix, inclusive o sandbox real;
+- chamadas às APIs reais do DePix App e do Pix2DePix, inclusive os sandboxes reais;
 - transmissão de transações na rede principal e um saque real de ponta a ponta;
 - imagens Docker rodando nesta máquina (o Docker local está desligado; o CI monta as imagens);
 - carga, teste de intrusão e acessibilidade.
@@ -318,6 +348,14 @@ Encontrados na revisão geral de 3/12/2026, com o sistema rodando, e **corrigido
 | 5 | A carteira do operador insistia com o Esplora em 429 | Toda consulta da API ao Esplora passa por um portão com tempo limite, `Retry-After` e espera crescente | 5 testes, inclusive o scan do operador parando no primeiro 429 |
 | 6 | Não havia comando para rodar localmente | `npm run demo` com simuladores e PGlite | Clone limpo: `npm ci` e `npm run demo` sobem tudo |
 
+Encontrados em 4/12/2026, durante a integração completa da DePix App:
+
+| # | Problema | Situação |
+|---|---|---|
+| 7 | O CORS da API não liberava `PUT`, `PATCH` e `DELETE`; a carteira não conseguia trocar o ambiente nem editar produtos | Corrigido (métodos liberados) e conferido na tela |
+| 8 | A DePix App aceita 2 depósitos por minuto por chave; todas as pessoas físicas dividem a chave do operador | Aberto: a carteira mostra "tente de novo em N segundos". Pedir aumento à DePix App antes de abrir ao público |
+| 9 | Na máquina de desenvolvimento, outro programa ocupa `localhost:3000` em IPv6 | Contornado na demo com `DEMO_WEB_ORIGIN=http://127.0.0.1:3000` |
+
 Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira; saldo do operador visível na rede; dependência de bibliotecas em versão 0.x; o servidor Esplora vê os endereços dos usuários.
 
 ---
@@ -334,8 +372,10 @@ Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira;
 |---|---|
 | Parecer jurídico (BACEN, KYC/PLD, LGPD) | Abrir ao público |
 | Autorização escrita do DePix App para atender clientes | Pessoa física |
-| Chave `sk_live_` e Webhook Secret do DePix App | Pessoa física |
-| Chaves `p2d_test_` e `p2d_live_` com os segredos | Área do comerciante |
+| Chave `sk_live_` e Webhook Secret do DePix App (e `sk_test_` para testar) | Pessoa física e painel |
+| Pedido de aumento do limite de 2 depósitos por minuto | Pessoa física com muitos usuários |
+| Chaves `p2d_test_` e `p2d_live_` com os segredos | Área do comerciante (Pix2DePix) |
+| Chave `sk_test_`/`sk_live_` e segredo de um comerciante de teste | Área do comerciante (DePix App) |
 | 12 palavras do operador e L-BTC no endereço dele | Taxa da rede dos saques |
 | Dois domínios com HTTPS e acesso à VPS | Implantação |
 | Servidor Esplora próprio (recomendado) | Estabilidade e privacidade |
@@ -343,7 +383,7 @@ Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira;
 **Ordem recomendada:**
 1. Conferir o CI do branch e juntá-lo ao `main`.
 2. Subir um Esplora próprio e apontar `ESPLORA_URL` e `NEXT_PUBLIC_ESPLORA_URL` para ele.
-3. Rodar o verificador com a chave de sandbox.
+3. Rodar o verificador com a chave de sandbox do Pix2DePix e a carteira com uma chave `sk_test_` da DePix App.
 4. Implantar na VPS.
 5. Fazer um depósito, uma cobrança e um saque reais de valor mínimo.
 6. Só então abrir ao público, com o parecer jurídico em mãos.
