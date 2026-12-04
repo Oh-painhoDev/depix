@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { ConsoleLogger, Controller, DynamicModule, Get, Inject, Module, OnApplicationShutdown } from '@nestjs/common';
+import { ConsoleLogger, Controller, DynamicModule, Get, Inject, Logger, Module, OnApplicationShutdown } from '@nestjs/common';
 import { APP_GUARD, NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
@@ -22,10 +22,12 @@ import { Pix2DepixClient, type Pix2DepixFactory } from './pix2depix.js';
 import { CONFIG, DB, PIX2DEPIX, PROVIDER } from './tokens.js';
 import { WebhookController } from './webhooks.js';
 
-@Controller('health')
+@Controller()
 class HealthController {
-  constructor(@Inject(DB) private db: pg.Pool) {}
-  @Get() async get() { await this.db.query('SELECT 1'); return { status: 'ok' }; }
+  constructor(@Inject(DB) private db: pg.Pool, @Inject(CONFIG) private config: Config) {}
+  @Get('health') async get() { await this.db.query('SELECT 1'); return { status: 'ok' }; }
+  /** Public: the wallet shows a test-mode banner when the server runs with a DePix App sk_test_ key. */
+  @Get('v1/config') settings() { return { sandbox: this.config.depixSandbox }; }
 }
 
 @Module({})
@@ -62,6 +64,7 @@ export async function createApp(
   const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(config, provider, pix2depix), {
     logger: new ConsoleLogger({ json: true, logLevels: ORDER.slice(ORDER.indexOf(config.logLevel)) }), abortOnError: false, rawBody: true,
   });
+  if (config.depixSandbox) new Logger('config').warn('DEPIX_API_KEY is sk_test_: DePix App sandbox, nothing is paid');
   app.set('trust proxy', config.trustProxy);
   app.disable('x-powered-by');
   app.enableCors({ origin: config.webOrigin, methods: ['GET', 'POST', 'DELETE'], allowedHeaders: ['authorization', 'content-type', 'idempotency-key'] });

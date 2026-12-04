@@ -9,7 +9,8 @@ const schema = z.object({
   DATA_KEY: z.string().regex(/^[0-9a-f]{64}$/),
   HMAC_KEY: z.string().regex(/^[0-9a-f]{64}$/),
   WEBHOOK_SECRET: z.string().min(16),
-  DEPIX_API_KEY: z.string().regex(/^sk_live_[0-9A-Za-z_]+$/),
+  // sk_live_ for production; sk_test_ runs the DePix App sandbox (nothing is paid), as the owner asked on 2026-12-04.
+  DEPIX_API_KEY: z.string().regex(/^sk_(live|test)_[0-9A-Za-z_]+$/),
   DEPIX_API_URL: z.url({ protocol: /^https$/ }).default('https://api.depixapp.com'),
   WEB_ORIGIN: z.url({ protocol: /^https$/ }),
   // Signs the operator's L-BTC that pays withdrawal network fees (ADR-10). Keep only what that needs in it.
@@ -39,7 +40,7 @@ export function loadConfig(env: Record<string, string | undefined>) {
   const e = parsed.data;
   return {
     databaseUrl: e.DATABASE_URL, dataKey: e.DATA_KEY, hmacKey: e.HMAC_KEY, webhookSecret: e.WEBHOOK_SECRET,
-    depixApiKey: e.DEPIX_API_KEY, depixApiUrl: e.DEPIX_API_URL, webOrigin: e.WEB_ORIGIN, port: e.PORT, trustProxy: e.TRUST_PROXY, logLevel: e.LOG_LEVEL,
+    depixApiKey: e.DEPIX_API_KEY, depixSandbox: e.DEPIX_API_KEY.startsWith('sk_test_'), depixApiUrl: e.DEPIX_API_URL, webOrigin: e.WEB_ORIGIN, port: e.PORT, trustProxy: e.TRUST_PROXY, logLevel: e.LOG_LEVEL,
     rateLimit: e.RATE_LIMIT_PER_MINUTE, minCents: e.MIN_CENTS, maxCents: e.MAX_CENTS, dailyCents: e.DAILY_CENTS,
     hourlyLimit: e.HOURLY_OPERATION_LIMIT, operatorMnemonic: e.OPERATOR_MNEMONIC, esploraUrl: e.ESPLORA_URL, pix2depixUrl: e.P2D_API_URL, p2dTimeoutMs: e.P2D_TIMEOUT_MS, p2dRatePerMinute: e.P2D_RATE_LIMIT_PER_MINUTE,
     sponsorMaxFeeSats: e.SPONSOR_MAX_FEE_SATS, sponsorDailySats: e.SPONSOR_DAILY_SATS, reconcileSeconds: e.RECONCILE_SECONDS,

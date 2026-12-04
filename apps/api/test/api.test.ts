@@ -9,6 +9,7 @@ import { migrate } from '../src/migrate.js';
 import { DB } from '../src/tokens.js';
 import { Reconciler } from '../src/reconciler.js';
 import { createOperator } from '../src/operators.js';
+import { ProviderBusy } from '../src/depixapp.js';
 import { FakeProvider, newAddress } from './fake-provider.js';
 
 const SECRET = 's'.repeat(32);
@@ -182,10 +183,11 @@ describe('RF-06 history', () => {
 });
 
 describe('RF-07 webhook', () => {
-  const hook = (id: string, extra: object = {}, secret = SECRET) => {
+  const hook = (id: string, extra: object = {}, secret = SECRET, eventId?: string) => {
     const raw = JSON.stringify({ event: 'deposit.x', data: { id, ...extra } }), t = Math.floor(Date.now() / 1000);
     const v1 = createHmac('sha256', secret).update(`${t}.${raw}`).digest('hex');
-    return http().post('/v1/webhooks/depixapp').set('content-type', 'application/json').set('x-depix-signature', `t=${t},v1=${v1}`).send(raw);
+    const r = http().post('/v1/webhooks/depixapp').set('content-type', 'application/json').set('x-depix-signature', `t=${t},v1=${v1}`);
+    return (eventId ? r.set('x-depix-event-id', eventId) : r).send(raw);
   };
   test('refuses a wrong secret', async () => { await hook('x', {}, 'wrong').expect(401); });
   test('ignores the status in the body', async () => {
@@ -201,6 +203,45 @@ describe('RF-07 webhook', () => {
     expect(await statusOf(body.id)).toBe('completed');
   });
   test('an unknown id is acknowledged', async () => { await hook('nope').expect(200); });
+  test('a repeated X-DePix-Event-Id is acknowledged without asking the provider again', async () => {
+    const { body } = await deposit(await login());
+    const pid = await providerId(body.id), evt = `evt_${randomUUID()}`;
+    await hook(pid, {}, SECRET, evt).expect(200);
+    const calls = provider.statusCalls;
+    const res = await hook(pid, {}, SECRET, evt).expect(200);
+    expect(res.body).toEqual({ received: true, duplicate: true });
+    expect(provider.statusCalls).toBe(calls);
+  });
+  test('an event that failed is processed again on the retry', async () => {
+    const { body } = await deposit(await login());
+    const pid = await providerId(body.id), evt = `evt_${randomUUID()}`;
+    vi.spyOn(provider, 'getStatus').mockRejectedValueOnce(new Error('down'));
+    await hook(pid, {}, SECRET, evt).expect(503);
+    await provider.setStatus(pid, 'depix_sent');
+    await hook(pid, {}, SECRET, evt).expect(200);
+    expect(await statusOf(body.id)).toBe('completed');
+  });
+  test('keeps the withdrawal txid and the rejection reasons', async () => {
+    const t = await login();
+    const w = (await withdraw(t)).body, d = (await deposit(t)).body;
+    await provider.setStatus(await providerId(w.id), 'sent', { liquidTxid: 'ab'.repeat(32) });
+    await provider.setStatus(await providerId(d.id), 'canceled', { rejectionReasons: ['PAYER_MISMATCH', 'NEW_CODE'] });
+    await hook(await providerId(w.id)).expect(200);
+    await hook(await providerId(d.id)).expect(200);
+    const ops = (await http().get('/v1/operations').set('Authorization', `Bearer ${t}`).expect(200)).body;
+    expect(ops.find((o: any) => o.id === w.id)).toMatchObject({ status: 'completed', providerTxid: 'ab'.repeat(32) });
+    expect(ops.find((o: any) => o.id === d.id)).toMatchObject({ status: 'canceled', rejectionReasons: ['O Pix veio de outro CPF/CNPJ', 'NEW_CODE'] });
+  });
+});
+
+describe('provider limits', () => {
+  test('a provider 429 becomes 503 provider_busy with Retry-After', async () => {
+    provider.failNext.push(new ProviderBusy('rate_limited', 42));
+    const res = await deposit(await login()).expect(503);
+    expect(res.headers['retry-after']).toBe('42');
+    expect(res.body.code).toBe('provider_busy');
+    expect(res.body.title).toContain('42 segundos');
+  });
 });
 
 describe('RF-08 reconciliation', () => {

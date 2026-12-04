@@ -19,13 +19,13 @@ export type SponsorKind = 'withdrawal' | 'merchant_withdrawal';
 const TARGETS: Record<SponsorKind, { table: string; column: string; select: string }> = {
   withdrawal: {
     table: 'operation', column: 'operation_id',
-    select: `SELECT id, liquid_address AS address, fee_address, fee_cents, sponsor_txid, sponsor_hex,
+    select: `SELECT id, liquid_address AS address, fee_address, fee_cents, sponsor_txid, sponsor_hex, sandbox,
                (kind='withdrawal' AND status='pending') AS payable
              FROM operation WHERE id=$1 AND account_id=$2 FOR UPDATE`,
   },
   merchant_withdrawal: {
     table: 'merchant_withdrawal', column: 'merchant_withdrawal_id',
-    select: `SELECT w.id, w.deposit_address AS address, NULL::text AS fee_address, NULL::bigint AS fee_cents, w.sponsor_txid, w.sponsor_hex,
+    select: `SELECT w.id, w.deposit_address AS address, NULL::text AS fee_address, NULL::bigint AS fee_cents, w.sponsor_txid, w.sponsor_hex, false AS sandbox,
                (w.status='awaiting_deposit' AND w.environment='live') AS payable
              FROM merchant_withdrawal w JOIN merchant m ON m.id=w.merchant_id WHERE w.id=$1 AND m.account_id=$2 FOR UPDATE OF w`,
   },
@@ -92,17 +92,20 @@ export class SponsorService implements OnApplicationBootstrap {
     const { rows: [t] } = await c.query(TARGETS[kind].select, [id, accountId]);
     if (!t) throw new Problem(404, 'not_found', 'Operação não encontrada');
     if (t.sponsor_txid) return t;
+    // DePix App sandbox: the address is a placeholder and nothing may be sent to it.
+    if (t.sandbox) throw new Problem(409, 'sandbox', 'Saque de teste: nada é enviado na rede Liquid');
     if (!t.payable || !t.address || (kind === 'withdrawal' && !t.fee_address)) throw new Problem(409, 'not_payable', 'Este saque não está aguardando pagamento');
     return t;
   }
 
   async reserve(kind: SponsorKind, accountId: string, id: string) {
     const col = TARGETS[kind].column;
-    const coins = await this.coins().catch((e) => this.unavailable(String(e)));
     const min = BigInt(this.config.sponsorMaxFeeSats) * 2n;
     return inTx(this.db, async (c) => {
+      // Checked before asking the Esplora: a withdrawal that cannot be paid gets its own answer.
       const op = await this.payable(c, kind, accountId, id);
       if (op.sponsor_txid) throw new Problem(409, 'already_paid', 'Este saque já foi pago');
+      const coins = await this.coins().catch((e) => this.unavailable(String(e)));
       const { rows: [mine] } = await c.query(`SELECT outpoint FROM sponsor_utxo WHERE ${col}=$1 AND spent_at IS NULL AND reserved_until > now()`, [id]);
       let coin = mine && coins.find((x) => x.outpoint === mine.outpoint);
       if (!coin) {

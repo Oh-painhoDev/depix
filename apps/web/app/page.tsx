@@ -1,8 +1,8 @@
 'use client';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type * as Lwk from 'lwk_wasm';
-import { ApiError, call, login, type Operation } from '../lib/api';
-import { centsToSats, formatCents, formatSats, parseCents, parseSats } from '../lib/money';
+import { ApiError, call, login, serverConfig, type Operation } from '../lib/api';
+import { centsToSats, depositFeeCents, formatCents, formatSats, parseCents, parseSats, withdrawalFeeCents } from '../lib/money';
 import { open, seal, type Box } from '../lib/vault';
 import { newMnemonic, nextSyncDelay, openWallet, SyncError, type Wallet } from '../lib/wallet';
 import { MerchantArea } from '../components/merchant';
@@ -19,18 +19,26 @@ export default function Page() {
   const [box, setBox] = useState<Box | null>();
   const [wallet, setWallet] = useState<Wallet>();
   const [error, setError] = useState('');
+  const [sandbox, setSandbox] = useState(false);
 
   useEffect(() => {
+    serverConfig().then((c) => setSandbox(c.sandbox), () => {});
     try { setBox(JSON.parse(localStorage.getItem(STORE) ?? 'null')); } catch { setBox(null); }
     import('lwk_wasm').then(setLwk, () => setError('Este navegador não conseguiu carregar a carteira.'));
   }, []);
 
-  if (error) return <p role="alert" className="bad">{error}</p>;
-  if (!lwk || box === undefined) return <p role="status">Carregando…</p>;
-  if (wallet) return <Home wallet={wallet} onLock={() => setWallet(undefined)} />;
-  if (box) return <Unlock box={box} onOpen={(w) => setWallet(openWallet(lwk, w))} onForget={() => { localStorage.removeItem(STORE); setBox(null); }} />;
-  return <Setup lwk={lwk} onDone={(w, b) => { localStorage.setItem(STORE, JSON.stringify(b)); setBox(b); setWallet(w); }} />;
+  return <>{sandbox && <TestBanner />}{body()}</>;
+  function body() {
+    if (error) return <p role="alert" className="bad">{error}</p>;
+    if (!lwk || box === undefined) return <p role="status">Carregando…</p>;
+    if (wallet) return <Home wallet={wallet} onLock={() => setWallet(undefined)} />;
+    if (box) return <Unlock box={box} onOpen={(w) => setWallet(openWallet(lwk, w))} onForget={() => { localStorage.removeItem(STORE); setBox(null); }} />;
+    return <Setup lwk={lwk} onDone={(w, b) => { localStorage.setItem(STORE, JSON.stringify(b)); setBox(b); setWallet(w); }} />;
+  }
 }
+
+/** The server runs with a DePix App sk_test_ key: Pix codes are fake and no DePix moves. */
+const TestBanner = () => <p role="note" className="banner">Modo de teste: os Pix são simulados e nenhum DePix é enviado ou recebido.</p>;
 
 function Setup({ lwk, onDone }: { lwk: typeof Lwk; onDone: (w: Wallet, b: Box) => void }) {
   const [mode, setMode] = useState<'start' | 'backup' | 'confirm' | 'restore'>('start');
@@ -217,6 +225,7 @@ function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
 function PixForm({ kind, wallet, api, onDone, onBack }: { kind: 'deposit' | 'withdraw'; wallet: Wallet; api: Api; onDone: (o: Operation) => void; onBack: () => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [typed, setTyped] = useState<number | null>(null);
   // One key per set of data: a retry after a lost answer does not create a second operation.
   const attempt = useRef({ body: '', key: '' });
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -242,7 +251,8 @@ function PixForm({ kind, wallet, api, onDone, onBack }: { kind: 'deposit' | 'wit
     <section>
       <h1>{kind === 'deposit' ? 'Depositar com Pix' : 'Sacar com Pix'}</h1>
       <form onSubmit={submit}>
-        <label>Valor em reais<input name="amount" inputMode="decimal" placeholder="150,00" required /></label>
+        <label>Valor em reais<input name="amount" inputMode="decimal" placeholder="150,00" required onChange={(e) => setTyped(parseCents(e.target.value))} /></label>
+        {typed !== null && typed > 0 && <FeeEstimate kind={kind} cents={typed} />}
         <label>CPF ou CNPJ {kind === 'deposit' ? 'de quem vai pagar' : 'do dono da chave'}<input name="taxId" required autoComplete="off" /></label>
         {kind === 'withdraw' && <label>Chave Pix<input name="pixKey" required autoComplete="off" /></label>}
         <p className="soft">Usamos o CPF ou CNPJ para identificar a operação e aplicar limites. Ele é guardado cifrado.</p>
@@ -253,6 +263,13 @@ function PixForm({ kind, wallet, api, onDone, onBack }: { kind: 'deposit' | 'wit
   );
 }
 
+/** Estimate only: the provider's answer has the exact amounts, shown before anything is paid or signed. */
+function FeeEstimate({ kind, cents }: { kind: 'deposit' | 'withdraw'; cents: number }) {
+  const fee = kind === 'deposit' ? depositFeeCents(cents) : withdrawalFeeCents(cents);
+  const net = Math.max(cents - fee, 0);
+  return <p className="soft">Taxa estimada do provedor: {formatCents(fee)}. {kind === 'deposit' ? `Você recebe cerca de ${formatCents(net)} em DePix.` : `Cai no Pix cerca de ${formatCents(net)}.`}</p>;
+}
+
 function Detail({ op, wallet, api, onBack }: { op: Operation; wallet: Wallet; api: Api; onBack: () => void }) {
   const pending = op.status === 'pending';
   return (
@@ -261,12 +278,15 @@ function Detail({ op, wallet, api, onBack }: { op: Operation; wallet: Wallet; ap
         <h1>{op.kind === 'deposit' ? 'Depósito' : 'Saque'} de {formatCents(op.amountCents)}</h1>
         <p role="status">Situação: <strong>{STATUS[op.status]}</strong></p>
         {op.payoutCents !== null && <p>Você recebe {formatCents(op.payoutCents)} por Pix, já sem a taxa do provedor.</p>}
-        {pending && op.pixCode && <><p>Pague este Pix pelo app do seu banco, com o mesmo CPF/CNPJ informado.</p><Copyable value={op.pixCode} qr /></>}
+        {pending && !op.sandbox && op.pixCode && <><p>Pague este Pix pelo app do seu banco, com o mesmo CPF/CNPJ informado.</p><Copyable value={op.pixCode} qr /></>}
+        {op.rejectionReasons.length > 0 && <p className="bad">Motivo informado pelo provedor: {op.rejectionReasons.join('; ')}</p>}
         {op.kind === 'deposit' && op.status === 'processing' && <p className="soft">Pagamento recebido. O provedor pode reter o valor por alguns dias antes de enviar o DePix.</p>}
         <button className="alt" onClick={onBack}>Voltar</button>
       </section>
       {op.sponsorTxid && <section><h2>Saque pago</h2><p className="soft">Transação</p><Copyable value={op.sponsorTxid} /></section>}
-      {pending && !op.sponsorTxid && op.kind === 'withdrawal' && op.liquidAddress && <Send wallet={wallet} api={api} operationId={op.id} fixed={{
+      {op.providerTxid && <section><h2>{op.kind === 'withdrawal' ? 'Transação do provedor' : 'DePix enviado'}</h2><p className="soft">Transação na rede Liquid</p><Copyable value={op.providerTxid} /></section>}
+      {op.sandbox && <section><p className="soft">Operação de teste (sandbox da DePix App): {op.kind === 'deposit' ? 'este Pix não pode ser pago e nenhum DePix chega à carteira.' : 'nada é enviado da carteira e nenhum Pix é pago.'}</p></section>}
+      {pending && !op.sandbox && !op.sponsorTxid && op.kind === 'withdrawal' && op.liquidAddress && <Send wallet={wallet} api={api} operationId={op.id} fixed={{
         to: op.liquidAddress, sats: centsToSats(op.depositCents ?? op.amountCents),
         fee: op.feeAddress ? { to: op.feeAddress, sats: centsToSats(op.feeCents!) } : undefined,
       }} />}

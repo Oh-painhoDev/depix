@@ -20,3 +20,7 @@ export function formatCents(cents: number): string {
   return `R$ ${group(s.slice(0, -2))},${s.slice(-2)}`;
 }
 const group = (int: string) => int.replace(/\B(?=(\d{3})+$)/g, '.');
+
+// Estimates from DePix App's published prices; the exact amounts come from the provider's answer.
+export const depositFeeCents = (cents: number) => Math.round(cents * 0.02) + 99;
+export const withdrawalFeeCents = (cents: number) => cents <= 10000 ? Math.round(cents * 0.01) + 100 : Math.round(cents * 0.02);

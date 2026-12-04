@@ -28,3 +28,6 @@ section.wide { max-width: none; }
 .guide code { display: inline; padding: 0 .25rem; font-size: .85em; overflow-wrap: anywhere; }
 .guide table { width: 100%; } .guide td { white-space: normal; vertical-align: top; }
 .guide a { color: var(--brand); }
+
+/* DePix App sandbox (sk_test_) on the server. */
+.banner { background: #fff4d6; color: #5c4400; border: 1px solid #e0c060; border-radius: 8px; padding: .6rem .8rem; font-weight: 600; }

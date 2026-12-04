@@ -13,5 +13,5 @@
 - Test counts and "what was verified" come from the last real run, never an estimate.
 
 ## Product constraints
-- Individuals (DePix App): production only, Liquid mainnet and `sk_live_` keys. Do not reintroduce a test mode without the owner asking.
+- Individuals (DePix App): production with `sk_live_` keys on Liquid mainnet; the owner asked on 2026-12-04 for the DePix App sandbox too (`sk_test_`, chosen by the key, nothing is paid and the wallet shows a test banner). Keep both.
 - Merchants (Pix2DePix): sandbox (`p2d_test_`) and production (`p2d_live_`), as the owner asked. Never hardcode real keys, webhook secrets or the operator's 12 words.
