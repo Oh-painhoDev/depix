@@ -10,6 +10,7 @@ import { AuthController, SessionGuard } from './auth.js';
 import type { Config } from './config.js';
 import { Crypto } from './crypto.js';
 import { AdminDepixController } from './admin-depixapp.js';
+import { DepixMerchantController, DepixMerchantService, DepixMerchantWebhookController } from './merchant-depix.js';
 import { DepixAppClient, DepixAppProvider } from './depixapp.js';
 import { ProblemFilter } from './http.js';
 import { OperationController, OperationService } from './operations.js';
@@ -42,7 +43,7 @@ class AppModule implements OnApplicationShutdown {
     return {
       module: AppModule,
       imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: config.rateLimit }])],
-      controllers: [HealthController, AuthController, OperationController, SponsorController, MerchantController, P2dWebhookController, WebhookController, AdminController, AdminP2dController, AdminDepixController],
+      controllers: [HealthController, AuthController, OperationController, SponsorController, MerchantController, P2dWebhookController, WebhookController, AdminController, AdminP2dController, AdminDepixController, DepixMerchantController, DepixMerchantWebhookController],
       providers: [
         { provide: DB, useValue: db },
         { provide: CONFIG, useValue: config },
@@ -51,7 +52,7 @@ class AppModule implements OnApplicationShutdown {
         { provide: PIX2DEPIX, useValue: pix2depix },
         { provide: DEPIX_CLIENT, useValue: new DepixAppClient(config.depixApiUrl, config.depixApiKey) },
         { provide: APP_GUARD, useClass: ThrottlerGuard },
-        OperationService, Reconciler, SponsorService, MerchantService, P2dEventService, LiquidChain, SessionGuard, OperatorGuard,
+        OperationService, DepixMerchantService, Reconciler, SponsorService, MerchantService, P2dEventService, LiquidChain, SessionGuard, OperatorGuard,
       ],
     };
   }
@@ -75,7 +76,7 @@ export async function createApp(
   if (config.depixSandbox) new Logger('config').warn('DEPIX_API_KEY is sk_test_: DePix App sandbox, nothing is paid');
   app.set('trust proxy', config.trustProxy);
   app.disable('x-powered-by');
-  app.enableCors({ origin: config.webOrigin, methods: ['GET', 'POST', 'DELETE'], allowedHeaders: ['authorization', 'content-type', 'idempotency-key'] });
+  app.enableCors({ origin: config.webOrigin, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ['authorization', 'content-type', 'idempotency-key'] });
   app.useGlobalFilters(new ProblemFilter());
   app.enableShutdownHooks();
   return app;
