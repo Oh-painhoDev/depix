@@ -47,7 +47,7 @@ Situação em 4/12/2026: **código pronto e testado, ainda não implantado e nun
 
 **Stack:** API em NestJS (Node 26, TypeScript) com PostgreSQL 17; carteira em Next.js 16 exportado como site estático, com a biblioteca LWK (Liquid Wallet Kit) da Blockstream; implantação com Docker e nginx; CI no GitHub Actions.
 
-**Repositório:** https://github.com/Oh-painhoDev/depix. As correções da revisão estão no branch `fix/robustez-e-demo`, ainda não juntado ao `main`.
+**Repositório:** https://github.com/Oh-painhoDev/depix. Tudo está no `main` desde 4/12/2026 (pull request #1, com o CI passando).
 
 **Para ver funcionando sem chave nenhuma:** `npm ci` e `npm run demo` ([README](../README.md#demo-local)).
 
@@ -274,7 +274,7 @@ Todas as etapas ocorreram entre 2 e 4/12/2026.
 | 11 | **Guia na tela** | Guia completo do comerciante na conexão e na conta |
 | 12 | **Execução e revisão** | Sistema rodado de ponta a ponta localmente; revisão geral com 6 problemas encontrados |
 | 13 | **Correções da revisão** | Os 6 problemas resolvidos e testados, `npm run demo` conferido em clone limpo, CI com imagens Docker; enviado ao GitHub em branch próprio |
-| 14 | **DePix App completo** (4/12) | Tudo da documentação da DePix App, menos `/api/agents/*`: sandbox `sk_test_` para pessoa física, taxas na tela, motivos de recusa, txid do saque, erros 409/429/503 com `Retry-After`, avisos sem repetição; aba DePix App no painel; comerciante pela DePix App com checkouts, produtos e cobranças recorrentes; simulador na demo |
+| 14 | **DePix App completo** (4/12) | Tudo da documentação da DePix App, menos `/api/agents/*`: sandbox `sk_test_` para pessoa física, taxas na tela, motivos de recusa, txid do saque, erros 409/429/503 com `Retry-After`, avisos sem repetição; aba DePix App no painel; comerciante pela DePix App com checkouts, produtos e cobranças recorrentes; simulador na demo. Juntado ao `main` pelo pull request #1, com o CI passando |
 
 Cada etapa também está registrada no histórico de [DOCUMENTACAO.md](DOCUMENTACAO.md#22-histórico-de-alterações).
 
@@ -363,8 +363,7 @@ Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira;
 ## 12. O que falta e próximos passos
 
 **Do código:**
-1. Juntar o branch `fix/robustez-e-demo` ao `main`, depois de conferir o CI.
-2. MFA e domínio separado para o painel: depende de decisão de escopo do responsável.
+1. MFA e domínio separado para o painel: depende de decisão de escopo do responsável.
 
 **Do responsável:**
 
@@ -381,12 +380,11 @@ Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira;
 | Servidor Esplora próprio (recomendado) | Estabilidade e privacidade |
 
 **Ordem recomendada:**
-1. Conferir o CI do branch e juntá-lo ao `main`.
-2. Subir um Esplora próprio e apontar `ESPLORA_URL` e `NEXT_PUBLIC_ESPLORA_URL` para ele.
-3. Rodar o verificador com a chave de sandbox do Pix2DePix e a carteira com uma chave `sk_test_` da DePix App.
-4. Implantar na VPS.
-5. Fazer um depósito, uma cobrança e um saque reais de valor mínimo.
-6. Só então abrir ao público, com o parecer jurídico em mãos.
+1. Subir um Esplora próprio e apontar `ESPLORA_URL` e `NEXT_PUBLIC_ESPLORA_URL` para ele.
+2. Rodar o verificador com a chave de sandbox do Pix2DePix e a carteira com uma chave `sk_test_` da DePix App.
+3. Implantar na VPS.
+4. Fazer um depósito, uma cobrança e um saque reais de valor mínimo.
+5. Só então abrir ao público, com o parecer jurídico em mãos.
 
 ---
 
