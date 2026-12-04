@@ -17,6 +17,7 @@
     "@nestjs/core": "^12.6.3",
     "@nestjs/platform-express": "^12.6.3",
     "@nestjs/throttler": "^6.8.0",
+    "express": "^5.3.0",
     "lwk_node": "^0.20.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",

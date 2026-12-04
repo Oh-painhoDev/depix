@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { call, type Operation } from '../../lib/api';
 import { formatCents } from '../../lib/money';
 import { AdminP2d } from '../../components/admin-p2d';
+import { AdminDepixApp } from '../../components/admin-depixapp';
 
 type Row = Operation & { accountId: string; providerStatus: string | null; taxIdMasked: string };
 type Event = { at: string; actor_type: string; action: string; detail: object };
@@ -16,7 +17,7 @@ export default function Panel() {
   const [events, setEvents] = useState<Event[]>();
   const [status, setStatus] = useState('');
   const [message, setMessage] = useState('');
-  const [tab, setTab] = useState<'pf' | 'p2d'>('pf');
+  const [tab, setTab] = useState<'pf' | 'depix' | 'p2d'>('pf');
 
   async function run(fn: () => Promise<string | void>) {
     try { setMessage((await fn()) ?? ''); } catch (e) { setMessage(e instanceof Error ? e.message : 'Erro'); }
@@ -47,10 +48,12 @@ export default function Panel() {
   const tabs = (
     <div className="row" style={{ marginBottom: '1rem' }}>
       <button className={tab === 'pf' ? '' : 'alt'} aria-pressed={tab === 'pf'} onClick={() => setTab('pf')}>Pix pessoa física</button>
+      <button className={tab === 'depix' ? '' : 'alt'} aria-pressed={tab === 'depix'} onClick={() => setTab('depix')}>Conta DePix App e suporte</button>
       <button className={tab === 'p2d' ? '' : 'alt'} aria-pressed={tab === 'p2d'} onClick={() => setTab('p2d')}>Pix2DePix (comerciantes)</button>
     </div>
   );
   if (tab === 'p2d') return <>{tabs}<AdminP2d token={token} /></>;
+  if (tab === 'depix') return <>{tabs}<AdminDepixApp token={token} /></>;
   return (
     <>
       {tabs}

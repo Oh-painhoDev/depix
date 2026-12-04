@@ -2,13 +2,15 @@ import 'reflect-metadata';
 import { ConsoleLogger, Controller, DynamicModule, Get, Inject, Logger, Module, OnApplicationShutdown } from '@nestjs/common';
 import { APP_GUARD, NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { json } from 'express';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import pg from 'pg';
 import { AdminController, OperatorGuard } from './admin.js';
 import { AuthController, SessionGuard } from './auth.js';
 import type { Config } from './config.js';
 import { Crypto } from './crypto.js';
-import { DepixAppProvider } from './depixapp.js';
+import { AdminDepixController } from './admin-depixapp.js';
+import { DepixAppClient, DepixAppProvider } from './depixapp.js';
 import { ProblemFilter } from './http.js';
 import { OperationController, OperationService } from './operations.js';
 import type { PixProvider } from './provider.js';
@@ -19,7 +21,7 @@ import { P2dEventService, P2dWebhookController } from './p2d-events.js';
 import { AdminP2dController } from './admin-p2d.js';
 import { LiquidChain } from './liquid-chain.js';
 import { Pix2DepixClient, type Pix2DepixFactory } from './pix2depix.js';
-import { CONFIG, DB, PIX2DEPIX, PROVIDER } from './tokens.js';
+import { CONFIG, DB, DEPIX_CLIENT, PIX2DEPIX, PROVIDER } from './tokens.js';
 import { WebhookController } from './webhooks.js';
 
 @Controller()
@@ -40,13 +42,14 @@ class AppModule implements OnApplicationShutdown {
     return {
       module: AppModule,
       imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: config.rateLimit }])],
-      controllers: [HealthController, AuthController, OperationController, SponsorController, MerchantController, P2dWebhookController, WebhookController, AdminController, AdminP2dController],
+      controllers: [HealthController, AuthController, OperationController, SponsorController, MerchantController, P2dWebhookController, WebhookController, AdminController, AdminP2dController, AdminDepixController],
       providers: [
         { provide: DB, useValue: db },
         { provide: CONFIG, useValue: config },
         { provide: Crypto, useValue: new Crypto(config.dataKey, config.hmacKey) },
         { provide: PROVIDER, useValue: provider },
         { provide: PIX2DEPIX, useValue: pix2depix },
+        { provide: DEPIX_CLIENT, useValue: new DepixAppClient(config.depixApiUrl, config.depixApiKey) },
         { provide: APP_GUARD, useClass: ThrottlerGuard },
         OperationService, Reconciler, SponsorService, MerchantService, P2dEventService, LiquidChain, SessionGuard, OperatorGuard,
       ],
@@ -62,8 +65,13 @@ export async function createApp(
   pix2depix: Pix2DepixFactory = (key) => new Pix2DepixClient(config.pix2depixUrl, key, { timeoutMs: config.p2dTimeoutMs, ratePerMinute: config.p2dRatePerMinute }),
 ) {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(config, provider, pix2depix), {
-    logger: new ConsoleLogger({ json: true, logLevels: ORDER.slice(ORDER.indexOf(config.logLevel)) }), abortOnError: false, rawBody: true,
+    logger: new ConsoleLogger({ json: true, logLevels: ORDER.slice(ORDER.indexOf(config.logLevel)) }), abortOnError: false, bodyParser: false,
   });
+  // JSON bodies are capped at 100 kB, except support attachments (about 3 MB once decoded, so about 4 MB in base64).
+  // The raw bytes are kept for webhook signatures.
+  const keepRaw = (req: any, _res: unknown, buf: Buffer) => { req.rawBody = buf; };
+  app.use(/^\/v1\/admin\/depixapp\/tickets\/[^/]+\/attachments$/, json({ limit: '4500kb', verify: keepRaw }));
+  app.use(json({ limit: '100kb', verify: keepRaw }));
   if (config.depixSandbox) new Logger('config').warn('DEPIX_API_KEY is sk_test_: DePix App sandbox, nothing is paid');
   app.set('trust proxy', config.trustProxy);
   app.disable('x-powered-by');
