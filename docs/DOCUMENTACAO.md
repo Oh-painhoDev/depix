@@ -904,6 +904,8 @@ Contagens por execução, da última rodada (4/12/2026): **213 na API e 27 na ca
 
 **Demo local** (`npm run demo`, [README](../README.md#demo-local)): API e carteira reais com os simuladores dos testes (inclusive o da DePix App, `test/fake-depixapp.ts`) e PGlite, sem chave nem rede. Conferido na tela em 4/12/2026: aba Conta DePix App e suporte (chave mascarada, verificação, ticket aberto e listado) e comerciante DePix App no sandbox (conexão com `sk_test_good`, cobrança Pix de R$ 49,90 simulada até Concluído, cobrança mensal com multa de 2% e juros de 1% e link `/c/prd_…`). Conferido em clone limpo (`npm ci` + `npm run demo`). Com `DEMO_ESPLORA_429=30`, a carteira saiu de "Sincronizando…", mostrou o erro com a próxima tentativa respeitando o `Retry-After`, parou após o limite com "Tentar de novo" e fez 20 requisições ao todo (4 rodadas de 5 em paralelo), sem laço.
 
+Com `DEMO_DEPIX_API_KEY=sk_test_...`, a demo troca o simulador da DePix App pelo sandbox real (`api.depixapp.com`, nada é pago): depósito, saque, painel e comerciante usam o provedor de verdade; Pix2DePix, Esplora e banco seguem simulados. Qualquer chave que não seja `sk_test_` é recusada antes de subir a API. O webhook da DePix App não alcança o computador local; a situação vem do reconciliador (60 s). Ainda não executado com uma chave real.
+
 **Relatório dos 23 cenários do Pix2DePix** (`merchant.test.ts`, contra o simulador do provedor):
 
 | # | Cenário | Resultado |
@@ -1007,6 +1009,7 @@ Mais recente primeiro.
 
 | Data | Alteração |
 |---|---|
+| 7/12/2026 | Demo: opção `DEMO_DEPIX_API_KEY` (só `sk_test_`) para usar o sandbox real da DePix App no lugar do simulador |
 | 4/12/2026 | Branch `fix/robustez-e-demo` juntado ao `main` (pull request #1, CI com testes, build e imagens passando); `PROJETO.md` atualizado |
 | 4/12/2026 | Tudo da documentação do DePix App, menos `/api/agents/*`: txid do saque e motivos de recusa (migração 007), `idempotency_in_flight` repetido, 429 como `provider_busy` com `Retry-After`, webhook deduplicado por `X-DePix-Event-Id`, taxa estimada na carteira; sandbox `sk_test_` para pessoa física (ADR-23, substitui o ADR-08); painel com conta, verificação, logs de webhook e tickets; comerciante via DePix App com checkouts Pix e DePix, produtos, cobranças recorrentes com multa e juros e webhook próprio (migração 008, ADR-24); CORS passa a permitir PUT e PATCH (o PUT da área do comerciante era barrado no navegador); corpo JSON limitado a 100 kB salvo anexos (ADR-26); demo com simulador da DePix App e `DEMO_WEB_ORIGIN` |
 | 3/12/2026 | Correções da revisão: sincronização da carteira com tempo limite, `Retry-After`, espera crescente e limite de tentativas (ADR-20); webhooks fora do limite por IP (ADR-21); Esplora do operador e do monitoramento pelo mesmo portão; `ESPLORA_URL`, `NEXT_PUBLIC_ESPLORA_URL`, `P2D_*`, `SPONSOR_*` e `RATE_LIMIT_PER_MINUTE` no Docker; `npm run demo` sem chaves (ADR-22); endereço fixo da carteira para cadastrar como padrão no Pix2DePix; Copiar com alternativa; job de imagens no CI |

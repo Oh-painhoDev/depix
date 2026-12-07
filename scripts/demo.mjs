@@ -2,6 +2,7 @@
 // Esplora and an embedded database. Needs only `npm ci`: no key, no Docker, no PostgreSQL, no network.
 // Options: --skip-build reuses the last build. DEMO_ESPLORA_429=<seconds> simulates a rate-limited Esplora.
 // DEMO_DATABASE_URL=postgres://... uses a real PostgreSQL instead of PGlite.
+// DEMO_DEPIX_API_KEY=sk_test_... uses the real DePix App sandbox instead of its stand-in (only sk_test_ is accepted).
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
