@@ -81,6 +81,8 @@ As chaves ficam só no dispositivo do usuário. O servidor nunca guarda saldo ne
 | 3/12/2026 | Integração completa com o Pix2DePix (missão enviada): sandbox, split, eventos de webhook com fila, painel administrativo e monitoramento na Liquid |
 | 4/12/2026 | "Adicione tudo" da documentação do DePix App, escolhendo: comerciante via DePix App (chave própria de cada comerciante), suporte por tickets no painel, verificação e logs de webhook no painel, e sandbox `sk_test_` para pessoa física. Isso substitui a decisão "só produção" de 2/12 para a pessoa física. As rotas `/api/agents/*` ficaram de fora: servem para um agente de IA abrir a própria conta |
 
+| 9/12/2026 | Produção sem a chave da DePix App (o responsável não tem a `sk_live_`): a API sobe com depósito e saque Pix da pessoa física desligados; carteira, BrSwap e as áreas de comerciante seguem funcionando |
+
 ### 3.2 Suposições (propostas, não confirmadas)
 
 - Integrar o DePix existente, sem emitir moeda própria.
@@ -490,7 +492,7 @@ Contrato completo: [openapi.yaml](openapi.yaml). Erros em `application/problem+j
 | Método e caminho | Autenticação | Uso |
 |---|---|---|
 | `GET /health` | Nenhuma | API e banco disponíveis |
-| `GET /v1/config` | Nenhuma | `{sandbox}`: se a chave do DePix App é `sk_test_` |
+| `GET /v1/config` | Nenhuma | `{sandbox, pix}`: `sandbox` se a chave do DePix App é `sk_test_`; `pix` falso quando o servidor roda sem a chave (depósito e saque Pix desligados) |
 | `POST /v1/auth/challenge` | Nenhuma | Pede desafio |
 | `POST /v1/auth/session` | Nenhuma | Abre sessão |
 | `DELETE /v1/auth/session` | Sessão | Encerra sessão |
@@ -794,12 +796,12 @@ Parar a API, preservar logs e banco, trocar segredos e acionar jurídico e encar
 | `DATABASE_URL` | Sim | | PostgreSQL |
 | `DATA_KEY` | Sim | | 64 hex; cifra CPF e chave Pix. Perdê-la torna esses dados ilegíveis |
 | `HMAC_KEY` | Sim | | 64 hex; trocá-la zera a contagem diária por CPF |
-| `WEBHOOK_SECRET` | Sim | | Webhook Secret do DePix App |
+| `WEBHOOK_SECRET` | Com `DEPIX_API_KEY` | | Webhook Secret do DePix App; obrigatório quando há chave. Sem ele, o webhook da DePix App responde 503 |
 | `BRSWAP_API_URL` | Não | `https://brswap.me/api/v1` | API de parceiros da BrSwap (conversões para outras redes) |
 | `BRSWAP_API_KEY` | Não | | `X-API-Key` da conta de parceiro; sem ela (ou sem o secret) as rotas `/v1/brswap` respondem 503. Vazia conta como ausente, que é o que o `docker-compose.yml` repassa quando a variável não está no `.env` |
 | `BRSWAP_API_SECRET` | Não | | `X-API-Secret` da conta de parceiro, também a chave do webhook `X-BrSwap-Signature` |
 | `PDV_API_URL` | Não | `https://pdvdepix.app` | API de parceiros da PDV DePix (área do comerciante); a chave é de cada comerciante, não do servidor |
-| `DEPIX_API_KEY` | Sim | | `sk_live_…` (produção) ou `sk_test_…` (sandbox, nada é pago) com `wallet_read` e `wallet_write`; para o painel mostrar conta e logs, também `merchant_read` |
+| `DEPIX_API_KEY` | Não | | `sk_live_…` (produção) ou `sk_test_…` (sandbox, nada é pago) com `wallet_read` e `wallet_write`; para o painel mostrar conta e logs, também `merchant_read`. Sem ela a API sobe com depósito e saque Pix da pessoa física desligados (503 `pix_unavailable`); o resto funciona |
 | `WEB_ORIGIN` | Sim | | `https://` da carteira (CORS) |
 | `OPERATOR_MNEMONIC` | Sim | | 12 palavras só para pagar taxas da rede |
 | `DEPIX_API_URL` | Não | `https://api.depixapp.com` | |
@@ -837,10 +839,10 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 ## 16. Implantação
 
-Requer Docker, dois domínios com HTTPS (carteira e API) e uma chave `sk_live_` do DePix App.
+Requer Docker e dois domínios com HTTPS (carteira e API). A chave `sk_live_` do DePix App é opcional: sem ela, depósito e saque Pix da pessoa física ficam desligados e o resto funciona.
 
 1. Gere `DATA_KEY`, `HMAC_KEY` e 12 palavras novas para `OPERATOR_MNEMONIC`; guarde em cofre.
-2. Defina no servidor: `DB_PASSWORD`, `DATA_KEY`, `HMAC_KEY`, `WEBHOOK_SECRET`, `DEPIX_API_KEY`, `OPERATOR_MNEMONIC`, `WEB_ORIGIN` e `API_URL`. Opcionais, com os padrões da [seção 15](#15-configuração): `ESPLORA_URL`, `P2D_API_URL`, `P2D_TIMEOUT_MS`, `P2D_RATE_LIMIT_PER_MINUTE`, `SPONSOR_MAX_FEE_SATS`, `SPONSOR_DAILY_SATS`, `RATE_LIMIT_PER_MINUTE` (API) e `NEXT_PUBLIC_ESPLORA_URL` (build da carteira). Com Esplora próprio na VPS, use o endereço interno em `ESPLORA_URL` e o público HTTPS em `NEXT_PUBLIC_ESPLORA_URL`.
+2. Defina no servidor: `DB_PASSWORD`, `DATA_KEY`, `HMAC_KEY`, `OPERATOR_MNEMONIC`, `WEB_ORIGIN` e `API_URL`. Com a chave do DePix App, também `DEPIX_API_KEY` e `WEBHOOK_SECRET`; sem ela, deixe as duas **vazias** (`DEPIX_API_KEY=`): qualquer outro texto, como um marcador `PREENCHER`, é recusado e a API não sobe. Opcionais, com os padrões da [seção 15](#15-configuração): `ESPLORA_URL`, `P2D_API_URL`, `P2D_TIMEOUT_MS`, `P2D_RATE_LIMIT_PER_MINUTE`, `SPONSOR_MAX_FEE_SATS`, `SPONSOR_DAILY_SATS`, `RATE_LIMIT_PER_MINUTE` (API) e `NEXT_PUBLIC_ESPLORA_URL` (build da carteira). Com Esplora próprio na VPS, use o endereço interno em `ESPLORA_URL` e o público HTTPS em `NEXT_PUBLIC_ESPLORA_URL`.
 3. Suba e aponte o proxy HTTPS para as portas 3000 (carteira) e 3001 (API), que só escutam em `127.0.0.1`:
 
 ```powershell
@@ -915,11 +917,12 @@ $env:TEST_DATABASE_URL = 'postgres://USUARIO:SENHA@127.0.0.1:5432/depix_test'; n
 
 | Arquivo | Execuções | Cobre |
 |---|---|---|
-| `apps/api/test/domain.test.ts` | 31 | CPF/CNPJ, chave Pix, endereço, cifragem, situações, configuração (inclusive `sk_test_`) |
+| `apps/api/test/domain.test.ts` | 34 | CPF/CNPJ, chave Pix, endereço, cifragem, situações, configuração (inclusive `sk_test_`) |
 | `apps/api/test/brswap.test.ts` | 9 | Cliente da BrSwap (cotação, ordem, estado, erros, contrato) e assinatura do webhook (janela de 5 min) |
 | `apps/api/test/brswap-routes.test.ts` | 5 | Rotas da conversão com Postgres embutido (PGlite) e BrSwap falsa: sessão, isolamento entre contas, recusa de destino, webhook assinado e não assinado |
 | `apps/api/test/pdvdepix.test.ts` | 5 | Cliente da PDV DePix: chave Bearer, `Idempotency-Key`, matrícula, transação, erros e resposta fora do contrato |
 | `apps/api/test/pdv-merchant.test.ts` | 5 | Rotas com PGlite e PDV DePix falsa: chave recusada não é guardada, guardada cifrada, idempotência, matrícula exigida, isolamento entre contas, status que não volta |
+| `apps/api/test/no-pix.test.ts` | 5 | API sem `DEPIX_API_KEY`: sobe, `/v1/config` com `pix: false`, depósito e saque em 503 sem gravar nada, webhook da DePix App em 503 mesmo com o segredo e assinatura válida, painel DePix App em 503 `not_configured` em todas as rotas |
 | `apps/api/test/api.test.ts` | 45 | Login, depósito, saque, limites, idempotência, concorrência, webhook (deduplicação, reenvio após falha, txid e motivos), `provider_busy`, conciliação, painel, auditoria |
 | `apps/api/test/depixapp.test.ts` | 32 | Contrato do DePix App, erros, `idempotency_in_flight`, 429, assinatura do webhook |
 | `apps/api/test/sandbox.test.ts` | 6 | Sandbox da pessoa física: modo pela chave, `/v1/config`, marcação, saque nunca pago, limite separado, `confirmed` |
@@ -933,7 +936,7 @@ $env:TEST_DATABASE_URL = 'postgres://USUARIO:SENHA@127.0.0.1:5432/depix_test'; n
 | `apps/web/test/wallet.test.ts` | 13 | Montagem e assinatura de saque, taxa explícita, troco do operador, endereço não confidencial, endereço fixo do comerciante |
 | `apps/web/test/sync.test.ts` | 6 | Sincronização contra Esplora em 429: erro tratado com `Retry-After`, poucas requisições, nada durante a pausa; espera entre tentativas |
 
-Contagens da última rodada (9/12/2026): **238 na API e 33 na carteira, todos passando**. `npm audit` sem vulnerabilidades (última verificação em 4/12/2026).
+Contagens da última rodada (9/12/2026): **246 na API e 33 na carteira, todos passando** (rodados na VPS, em containers isolados da produção). `npm audit` sem vulnerabilidades (última verificação em 4/12/2026).
 
 **Demo local** (`npm run demo`, [README](../README.md#demo-local)): API e carteira reais com os simuladores dos testes (inclusive o da DePix App, `test/fake-depixapp.ts`) e PGlite, sem chave nem rede. Conferido na tela em 4/12/2026: aba Conta DePix App e suporte (chave mascarada, verificação, ticket aberto e listado) e comerciante DePix App no sandbox (conexão com `sk_test_good`, cobrança Pix de R$ 49,90 simulada até Concluído, cobrança mensal com multa de 2% e juros de 1% e link `/c/prd_…`). Conferido em clone limpo (`npm ci` + `npm run demo`). Com `DEMO_ESPLORA_429=30`, a carteira saiu de "Sincronizando…", mostrou o erro com a próxima tentativa respeitando o `Retry-After`, parou após o limite com "Tentar de novo" e fez 20 requisições ao todo (4 rodadas de 5 em paralelo), sem laço.
 
@@ -1042,6 +1045,7 @@ Mais recente primeiro.
 
 | Data | Alteração |
 |---|---|
+| 9/12/2026 | API pode rodar sem a chave da DePix App (pedido do responsável, que não tem a chave `sk_live_`): `DEPIX_API_KEY` e `WEBHOOK_SECRET` opcionais (vazias contam como ausentes; chave sem segredo é recusada). Sem a chave, `/v1/config` informa `pix: false`, depósito e saque da pessoa física respondem 503 `pix_unavailable` sem gravar nada, o webhook da DePix App (mesmo com `WEBHOOK_SECRET` e assinatura válida) e todas as rotas do painel DePix App respondem 503 `not_configured`, o reconciliador pula as operações Pix e a carteira esconde Depositar e Sacar. `docker-compose.yml` não exige mais as duas variáveis. Suíte da API: 246 testes, rodada na VPS |
 | 9/12/2026 | Área do comerciante pela PDV DePix (`pdvdepix.ts`, `pdv-merchant.ts`, migração 010, tela `merchant-pdv.tsx`): o comerciante conecta a própria chave `at_` (cifrada), faz a matrícula da loja e cria cobranças Pix; o status vem de `GET /transactions/{id}`. Sem webhook (a PDV DePix não documenta a assinatura), sem saques e sem sandbox (a PDV DePix não tem). `PDV_API_URL` opcional. Suíte da API: 238 testes |
 | 9/12/2026 | `docker-compose.yml` repassa `BRSWAP_API_URL`, `BRSWAP_API_KEY` e `BRSWAP_API_SECRET` à API; `BRSWAP_API_KEY` e `BRSWAP_API_SECRET` vazias contam como ausentes, para a API iniciar com a conversão desligada (antes, a variável vazia impedia a API de subir) |
 | 9/12/2026 | Conversão para outra rede pela BrSwap (commit `48ccd3e`): cliente da API de parceiros com verificação de assinatura do webhook (`brswap.ts`); rotas `/v1/brswap/quote`, `/v1/brswap/orders` e `/v1/webhooks/brswap` (`brswap-routes.ts`); tabela `brswap_order` (migração 009); `BRSWAP_API_URL`, `BRSWAP_API_KEY` e `BRSWAP_API_SECRET` opcionais, sem elas as rotas respondem 503; carteira envia USDt Liquid (`wallet.prepare` aceita o ativo, padrão DePiX), tela Converter e conversão exata de valores decimais (`toBaseUnits`). Testes: 14 da BrSwap na API e 33 na carteira. Suíte da API: 227 testes passando em 9/12 com PostgreSQL local |

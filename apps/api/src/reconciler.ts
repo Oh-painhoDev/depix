@@ -3,6 +3,7 @@ import type pg from 'pg';
 import type { Config } from './config.js';
 import { MerchantService } from './merchant.js';
 import { OperationService } from './operations.js';
+import type { Kind } from './status.js';
 import { CONFIG, DB } from './tokens.js';
 
 @Injectable()
@@ -25,8 +26,9 @@ export class Reconciler implements OnApplicationBootstrap, OnApplicationShutdown
     for (const { id } of stuck.rows) await this.ops.markFailed(id, 'unavailable');
 
     // Oldest first and capped: DePix App allows 30 calls a minute per merchant, shared with new operations.
-    // Expired ones are watched for two days because a late payment can still arrive.
-    const { rows } = await this.db.query(
+    // Expired ones are watched for two days because a late payment can still arrive. Without a DePix App key there is
+    // nobody to ask, so the Pix operations wait for a key instead of failing every minute.
+    const { rows } = !this.config.depixEnabled ? { rows: [] as { id: string; kind: Kind; provider_id: string }[] } : await this.db.query(
       `SELECT id, kind, provider_id FROM operation
        WHERE provider_id IS NOT NULL AND (status IN ('pending','processing','review')
          OR (status='expired' AND created_at > now()-interval '2 days'))

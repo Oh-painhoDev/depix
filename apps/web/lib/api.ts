@@ -33,8 +33,8 @@ export async function call<T>(path: string, token: string, init: { method?: stri
   return data;
 }
 
-/** Public server settings: sandbox is true when the server uses a DePix App sk_test_ key. */
-export const serverConfig = () => call<{ sandbox: boolean }>('/v1/config', '');
+/** Public server settings: sandbox with a DePix App sk_test_ key; pix false when the server has no DePix App key. */
+export const serverConfig = () => call<{ sandbox: boolean; pix?: boolean }>('/v1/config', '');
 
 export async function login(words: string): Promise<string> {
   const key = await deriveAuthKey(words);

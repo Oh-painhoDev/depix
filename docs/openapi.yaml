@@ -8,7 +8,7 @@ paths:
   /v1/config:
     get:
       security: []
-      responses: { "200": { description: "sandbox verdadeiro quando DEPIX_API_KEY é sk_test_", content: { application/json: { schema: { type: object, properties: { sandbox: { type: boolean } } } } } } }
+      responses: { "200": { description: "sandbox verdadeiro quando DEPIX_API_KEY é sk_test_; pix falso quando o servidor roda sem DEPIX_API_KEY (depósito e saque Pix respondem 503 pix_unavailable)", content: { application/json: { schema: { type: object, properties: { sandbox: { type: boolean }, pix: { type: boolean } } } } } } }
   /v1/auth/challenge:
     post:
       security: []
@@ -124,7 +124,7 @@ paths:
   /v1/webhooks/depixapp:
     post:
       security: [{ depixSignature: [] }]
-      responses: { "200": { description: Recebido }, "401": { $ref: "#/components/responses/Problem" } }
+      responses: { "200": { description: Recebido }, "401": { $ref: "#/components/responses/Problem" }, "503": { description: "not_configured: servidor sem WEBHOOK_SECRET" } }
   /v1/merchant:
     get:
       description: Situação da área do comerciante.

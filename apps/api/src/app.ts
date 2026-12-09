@@ -12,7 +12,7 @@ import { Crypto } from './crypto.js';
 import { AdminDepixController } from './admin-depixapp.js';
 import { DepixMerchantController, DepixMerchantService, DepixMerchantWebhookController } from './merchant-depix.js';
 import { DepixAppClient, DepixAppProvider } from './depixapp.js';
-import { ProblemFilter } from './http.js';
+import { Problem, ProblemFilter } from './http.js';
 import { OperationController, OperationService } from './operations.js';
 import type { PixProvider } from './provider.js';
 import { Reconciler } from './reconciler.js';
@@ -31,8 +31,8 @@ import { PdvMerchantController, PdvMerchantService } from './pdv-merchant.js';
 class HealthController {
   constructor(@Inject(DB) private db: pg.Pool, @Inject(CONFIG) private config: Config) {}
   @Get('health') async get() { await this.db.query('SELECT 1'); return { status: 'ok' }; }
-  /** Public: the wallet shows a test-mode banner when the server runs with a DePix App sk_test_ key. */
-  @Get('v1/config') settings() { return { sandbox: this.config.depixSandbox }; }
+  /** Public: the wallet shows a test-mode banner with a DePix App sk_test_ key, and hides Pix when there is no key. */
+  @Get('v1/config') settings() { return { sandbox: this.config.depixSandbox, pix: this.config.depixEnabled }; }
 }
 
 @Module({})
@@ -52,7 +52,7 @@ class AppModule implements OnApplicationShutdown {
         { provide: Crypto, useValue: new Crypto(config.dataKey, config.hmacKey) },
         { provide: PROVIDER, useValue: provider },
         { provide: PIX2DEPIX, useValue: pix2depix },
-        { provide: DEPIX_CLIENT, useValue: new DepixAppClient(config.depixApiUrl, config.depixApiKey) },
+        { provide: DEPIX_CLIENT, useValue: config.depixApiKey ? new DepixAppClient(config.depixApiUrl, config.depixApiKey) : null },
         { provide: APP_GUARD, useClass: ThrottlerGuard },
         OperationService, DepixMerchantService, Reconciler, SponsorService, MerchantService, P2dEventService, LiquidChain, SessionGuard, OperatorGuard, BrswapService, PdvMerchantService,
       ],
@@ -62,9 +62,13 @@ class AppModule implements OnApplicationShutdown {
 
 const ORDER = ['debug', 'log', 'warn', 'error', 'fatal'] as const;
 
+/** Without DEPIX_API_KEY: OperationService refuses first; this only makes sure nothing ever reaches DePix App. */
+const pixOff = (): never => { throw new Problem(503, 'pix_unavailable', 'Depósito e saque por Pix não estão disponíveis neste servidor'); };
+const PIX_OFF: PixProvider = { createDeposit: async () => pixOff(), createWithdrawal: async () => pixOff(), getStatus: async () => pixOff() };
+
 export async function createApp(
   config: Config,
-  provider: PixProvider = new DepixAppProvider(config.depixApiUrl, config.depixApiKey),
+  provider: PixProvider = config.depixApiKey ? new DepixAppProvider(config.depixApiUrl, config.depixApiKey) : PIX_OFF,
   pix2depix: Pix2DepixFactory = (key) => new Pix2DepixClient(config.pix2depixUrl, key, { timeoutMs: config.p2dTimeoutMs, ratePerMinute: config.p2dRatePerMinute }),
 ) {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(config, provider, pix2depix), {
@@ -76,6 +80,7 @@ export async function createApp(
   app.use(/^\/v1\/admin\/depixapp\/tickets\/[^/]+\/attachments$/, json({ limit: '4500kb', verify: keepRaw }));
   app.use(json({ limit: '100kb', verify: keepRaw }));
   if (config.depixSandbox) new Logger('config').warn('DEPIX_API_KEY is sk_test_: DePix App sandbox, nothing is paid');
+  if (!config.depixEnabled) new Logger('config').warn('No DEPIX_API_KEY: Pix deposit and withdrawal are off');
   app.set('trust proxy', config.trustProxy);
   app.disable('x-powered-by');
   app.enableCors({ origin: config.webOrigin, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], allowedHeaders: ['authorization', 'content-type', 'idempotency-key'] });

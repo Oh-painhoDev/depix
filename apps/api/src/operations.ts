@@ -55,7 +55,13 @@ export class OperationService {
     @Inject(PROVIDER) private provider: PixProvider,
   ) {}
 
+  /** Without DEPIX_API_KEY the server runs with Pix deposit and withdrawal off (owner request, 2026-12-09). */
+  requirePix() {
+    if (!this.config.depixEnabled) throw new Problem(503, 'pix_unavailable', 'Depósito e saque por Pix não estão disponíveis neste servidor');
+  }
+
   async create(accountId: string, kind: Kind, idempotencyKey: string, b: Input) {
+    this.requirePix();
     if (b.amountCents < this.config.minCents || b.amountCents > this.config.maxCents) throw new Problem(422, 'amount_limit', 'Valor fora do limite por operação');
     if (kind === 'withdrawal' && isValidTaxId(b.pixKey!) && b.pixKey !== b.taxId) throw new Problem(422, 'pix_key_owner', 'A chave Pix deve ser do mesmo CPF/CNPJ');
 
@@ -177,11 +183,14 @@ export class OperationController {
 
   @Post('deposits')
   deposit(@Req() r: AccountRequest, @Headers('idempotency-key') key: string, @Body() body: unknown) {
+    // Checked first: with Pix off, the answer is the same whatever the body says.
+    this.ops.requirePix();
     return this.ops.create(r.account.id, 'deposit', idem(key), parse(depositBody, body));
   }
 
   @Post('withdrawals')
   withdrawal(@Req() r: AccountRequest, @Headers('idempotency-key') key: string, @Body() body: unknown) {
+    this.ops.requirePix();
     return this.ops.create(r.account.id, 'withdrawal', idem(key), parse(withdrawalBody, body));
   }
 

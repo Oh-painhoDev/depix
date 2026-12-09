@@ -49,7 +49,8 @@ describe('DePix App sandbox for individuals', () => {
   });
 
   test('the wallet can ask which mode the server runs in', async () => {
-    expect((await http().get('/v1/config').expect(200)).body).toEqual({ sandbox: true });
+    // pix: the server has a DePix App key, so Pix deposit and withdrawal are on.
+    expect((await http().get('/v1/config').expect(200)).body).toEqual({ sandbox: true, pix: true });
   });
 
   test('operations are marked as sandbox', async () => {
