@@ -93,6 +93,8 @@ As chaves ficam só no dispositivo do usuário. O servidor nunca guarda saldo ne
 - Por que o produto existe, diferencial, receita, prazo, orçamento e equipe.
 - Se o DePix App autoriza usar uma única chave `wallet_*` para atender clientes.
 - Retenção de dados (LGPD) e base legal.
+- Conta de parceiro da BrSwap (chaves e wallet Liquid de recebimento) e se a BrSwap aceita a API a partir de carteiras de terceiros.
+- ID e casas decimais do USDt na Liquid (usados pela carteira para envio): conferir num explorer antes de qualquer valor real.
 
 ### 3.4 Bloqueios antes de abrir ao público
 
@@ -209,6 +211,8 @@ flowchart LR
 | `config.ts` | Leitura e validação das variáveis de ambiente |
 | `auth.ts` | Desafio, sessão, guarda de sessão |
 | `operations.ts` | Depósito, saque, limites, idempotência, histórico |
+| `brswap.ts` | Cliente da API de parceiros da BrSwap (cotação, ordem, estado) e verificação de `X-BrSwap-Signature` (HMAC-SHA256 de `t.corpo`, janela de 5 min). Erros carregam status e `error_code`, nunca a mensagem da BrSwap |
+| `brswap-routes.ts` | Serviço e rotas da conversão: cotação, criação (com chave de idempotência própria por ordem), consulta com atualização pela BrSwap, lista e webhook. Cada ordem pertence à conta que a criou |
 | `depixapp.ts` | Cliente do DePix App (envelope de erro, `Retry-After`, repetição de `idempotency_in_flight`), provedor da pessoa física e verificação de assinatura |
 | `provider.ts` | Interface do provedor Pix |
 | `webhooks.ts` | Recebe o webhook do DePix App (pessoa física), deduplicado por `X-DePix-Event-Id` |
@@ -371,6 +375,7 @@ Correspondência com os nomes sugeridos na missão: `pix2depix_accounts` = `merc
 | `006_pix2depix_complete.sql` | Credenciais por ambiente (copia as existentes), split, liquidações, eventos de webhook, transações Liquid, reconciliação. Não apaga dados |
 | `007_depixapp_complete.sql` | `operation.provider_txid`, `rejection_reasons`, `sandbox`; `depix_webhook_event` (deduplicação por `X-DePix-Event-Id`) |
 | `008_depixapp_merchant.sql` | `depix_merchant`, `depix_merchant_credential`, `depix_checkout`, `depix_unmatched_payment` |
+| `009_brswap.sql` | `brswap_order`: conversões pela BrSwap (ordem, estado, endereço de depósito, txids) |
 
 ```mermaid
 erDiagram
@@ -488,6 +493,10 @@ Contrato completo: [openapi.yaml](openapi.yaml). Erros em `application/problem+j
 | `DELETE /v1/auth/session` | Sessão | Encerra sessão |
 | `POST /v1/deposits` | Sessão + `Idempotency-Key` | Cria depósito |
 | `POST /v1/withdrawals` | Sessão + `Idempotency-Key` | Cria saque |
+| `GET /v1/brswap/quote` | Sessão | Cotação da BrSwap (`amount`, `source_asset`, `destination_chain`, `destination_asset`) |
+| `POST /v1/brswap/orders` | Sessão | Cria a conversão; `deposit_address` é para onde a carteira envia o ativo de origem |
+| `GET /v1/brswap/orders`, `GET /v1/brswap/orders/{id}` | Sessão | Lista (até 50) e consulta; a consulta atualiza o estado pela BrSwap quando ela responde |
+| `POST /v1/webhooks/brswap` | `X-BrSwap-Signature` | Atualiza a ordem a partir do corpo assinado |
 | `GET /v1/operations?limit&before` | Sessão | Histórico |
 | `GET /v1/operations/:id` | Sessão | Uma operação |
 | `POST /v1/withdrawals/:id/sponsor/reserve` | Sessão | Reserva L-BTC do operador |
@@ -724,6 +733,7 @@ O mesmo serviço paga a taxa da rede dos **saques do comerciante** (Pix2DePix) e
 | Armazenamento | `localStorage` `depix-wallet`: seed cifrada com PBKDF2-SHA256 (600.000 iterações) + AES-256-GCM |
 | Senha esquecida | Só com as 12 palavras; o app avisa antes de apagar |
 | Endereços | Confidenciais (`lq1…`), descriptor `wpkh` + SLIP-77 |
+| Conversão | Tela Converter: DePiX ou USDt Liquid para USDT em Polygon, Ethereum ou BNB Chain, pela BrSwap. A carteira envia exatamente o valor do `deposit_address` com o mesmo fluxo de revisão e assinatura do envio comum; o estado é consultado a cada 15 s |
 | Sincronização | Esplora a cada 2 min, 5 consultas em paralelo, 60 s no máximo; lista Pix a cada 30 s. Se falhar, nova tentativa em 10 s, 20 s, 40 s, 80 s (±20%, nunca antes do `Retry-After`); após 5 falhas seguidas para e mostra "Tentar de novo". Um 429 ou 503 pausa todos os pedidos àquele Esplora até o fim do `Retry-After` |
 | Endereço do comerciante | Índice 0 da carteira, sempre o mesmo; mostrado com Copiar na conta e no guia para cadastrar como endereço padrão no Pix2DePix |
 | Pagamento de saque | Guardado em `localStorage` `depix-paid:<id>`; "Transmitir de novo" reenvia a mesma transação |
@@ -770,6 +780,9 @@ Parar a API, preservar logs e banco, trocar segredos e acionar jurídico e encar
 | `DATA_KEY` | Sim | | 64 hex; cifra CPF e chave Pix. Perdê-la torna esses dados ilegíveis |
 | `HMAC_KEY` | Sim | | 64 hex; trocá-la zera a contagem diária por CPF |
 | `WEBHOOK_SECRET` | Sim | | Webhook Secret do DePix App |
+| `BRSWAP_API_URL` | Não | `https://brswap.me/api/v1` | API de parceiros da BrSwap (conversões para outras redes) |
+| `BRSWAP_API_KEY` | Não | | `X-API-Key` da conta de parceiro; sem ela (ou sem o secret) as rotas `/v1/brswap` respondem 503 |
+| `BRSWAP_API_SECRET` | Não | | `X-API-Secret` da conta de parceiro, também a chave do webhook `X-BrSwap-Signature` |
 | `DEPIX_API_KEY` | Sim | | `sk_live_…` (produção) ou `sk_test_…` (sandbox, nada é pago) com `wallet_read` e `wallet_write`; para o painel mostrar conta e logs, também `merchant_read` |
 | `WEB_ORIGIN` | Sim | | `https://` da carteira (CORS) |
 | `OPERATOR_MNEMONIC` | Sim | | 12 palavras só para pagar taxas da rede |
@@ -887,6 +900,8 @@ $env:TEST_DATABASE_URL = 'postgres://USUARIO:SENHA@127.0.0.1:5432/depix_test'; n
 | Arquivo | Execuções | Cobre |
 |---|---|---|
 | `apps/api/test/domain.test.ts` | 30 | CPF/CNPJ, chave Pix, endereço, cifragem, situações, configuração (inclusive `sk_test_`) |
+| `apps/api/test/brswap.test.ts` | 9 | Cliente da BrSwap (cotação, ordem, estado, erros, contrato) e assinatura do webhook (janela de 5 min) |
+| `apps/api/test/brswap-routes.test.ts` | 5 | Rotas da conversão com Postgres embutido (PGlite) e BrSwap falsa: sessão, isolamento entre contas, recusa de destino, webhook assinado e não assinado |
 | `apps/api/test/api.test.ts` | 45 | Login, depósito, saque, limites, idempotência, concorrência, webhook (deduplicação, reenvio após falha, txid e motivos), `provider_busy`, conciliação, painel, auditoria |
 | `apps/api/test/depixapp.test.ts` | 32 | Contrato do DePix App, erros, `idempotency_in_flight`, 429, assinatura do webhook |
 | `apps/api/test/sandbox.test.ts` | 6 | Sandbox da pessoa física: modo pela chave, `/v1/config`, marcação, saque nunca pago, limite separado, `confirmed` |
@@ -900,9 +915,11 @@ $env:TEST_DATABASE_URL = 'postgres://USUARIO:SENHA@127.0.0.1:5432/depix_test'; n
 | `apps/web/test/wallet.test.ts` | 13 | Montagem e assinatura de saque, taxa explícita, troco do operador, endereço não confidencial, endereço fixo do comerciante |
 | `apps/web/test/sync.test.ts` | 6 | Sincronização contra Esplora em 429: erro tratado com `Retry-After`, poucas requisições, nada durante a pausa; espera entre tentativas |
 
-Contagens por execução, da última rodada (4/12/2026): **213 na API e 27 na carteira, todos passando**; `npm audit` sem vulnerabilidades.
+Contagens da última rodada (9/12/2026): **227 na API e 33 na carteira, todos passando**. `npm audit` sem vulnerabilidades (última verificação em 4/12/2026).
 
 **Demo local** (`npm run demo`, [README](../README.md#demo-local)): API e carteira reais com os simuladores dos testes (inclusive o da DePix App, `test/fake-depixapp.ts`) e PGlite, sem chave nem rede. Conferido na tela em 4/12/2026: aba Conta DePix App e suporte (chave mascarada, verificação, ticket aberto e listado) e comerciante DePix App no sandbox (conexão com `sk_test_good`, cobrança Pix de R$ 49,90 simulada até Concluído, cobrança mensal com multa de 2% e juros de 1% e link `/c/prd_…`). Conferido em clone limpo (`npm ci` + `npm run demo`). Com `DEMO_ESPLORA_429=30`, a carteira saiu de "Sincronizando…", mostrou o erro com a próxima tentativa respeitando o `Retry-After`, parou após o limite com "Tentar de novo" e fez 20 requisições ao todo (4 rodadas de 5 em paralelo), sem laço.
+
+Com `DEMO_DEPIX_API_KEY=sk_test_...`, a demo troca o simulador da DePix App pelo sandbox real (`api.depixapp.com`, nada é pago): depósito, saque, painel e comerciante usam o provedor de verdade; Pix2DePix, Esplora e banco seguem simulados. Qualquer chave que não seja `sk_test_` é recusada antes de subir a API. O webhook da DePix App não alcança o computador local; a situação vem do reconciliador (60 s). Ainda não executado com uma chave real.
 
 **Relatório dos 23 cenários do Pix2DePix** (`merchant.test.ts`, contra o simulador do provedor):
 
@@ -1007,6 +1024,8 @@ Mais recente primeiro.
 
 | Data | Alteração |
 |---|---|
+| 9/12/2026 | Conversão para outra rede pela BrSwap (commit `48ccd3e`): cliente da API de parceiros com verificação de assinatura do webhook (`brswap.ts`); rotas `/v1/brswap/quote`, `/v1/brswap/orders` e `/v1/webhooks/brswap` (`brswap-routes.ts`); tabela `brswap_order` (migração 009); `BRSWAP_API_URL`, `BRSWAP_API_KEY` e `BRSWAP_API_SECRET` opcionais, sem elas as rotas respondem 503; carteira envia USDt Liquid (`wallet.prepare` aceita o ativo, padrão DePiX), tela Converter e conversão exata de valores decimais (`toBaseUnits`). Testes: 14 da BrSwap na API e 33 na carteira. Suíte da API: 227 testes passando em 9/12 com PostgreSQL local |
+| 7/12/2026 | Demo: opção `DEMO_DEPIX_API_KEY` (só `sk_test_`) para usar o sandbox real da DePix App no lugar do simulador |
 | 4/12/2026 | Branch `fix/robustez-e-demo` juntado ao `main` (pull request #1, CI com testes, build e imagens passando); `PROJETO.md` atualizado |
 | 4/12/2026 | Tudo da documentação do DePix App, menos `/api/agents/*`: txid do saque e motivos de recusa (migração 007), `idempotency_in_flight` repetido, 429 como `provider_busy` com `Retry-After`, webhook deduplicado por `X-DePix-Event-Id`, taxa estimada na carteira; sandbox `sk_test_` para pessoa física (ADR-23, substitui o ADR-08); painel com conta, verificação, logs de webhook e tickets; comerciante via DePix App com checkouts Pix e DePix, produtos, cobranças recorrentes com multa e juros e webhook próprio (migração 008, ADR-24); CORS passa a permitir PUT e PATCH (o PUT da área do comerciante era barrado no navegador); corpo JSON limitado a 100 kB salvo anexos (ADR-26); demo com simulador da DePix App e `DEMO_WEB_ORIGIN` |
 | 3/12/2026 | Correções da revisão: sincronização da carteira com tempo limite, `Retry-After`, espera crescente e limite de tentativas (ADR-20); webhooks fora do limite por IP (ADR-21); Esplora do operador e do monitoramento pelo mesmo portão; `ESPLORA_URL`, `NEXT_PUBLIC_ESPLORA_URL`, `P2D_*`, `SPONSOR_*` e `RATE_LIMIT_PER_MINUTE` no Docker; `npm run demo` sem chaves (ADR-22); endereço fixo da carteira para cadastrar como padrão no Pix2DePix; Copiar com alternativa; job de imagens no CI |

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { call } from '../lib/api';
 import { formatSats, parseSats } from '../lib/money';
-import type { Signed, SponsorCoin, Wallet } from '../lib/wallet';
+import { USDT_ASSET, type Signed, type SponsorCoin, type Wallet } from '../lib/wallet';
 
 // Signed withdrawal payments, kept so that a retry re-sends the same transaction instead of paying twice.
 const PAID = (operationId: string) => `depix-paid:${operationId}`;
@@ -10,7 +10,7 @@ export const text = (e: unknown) => (e instanceof Error ? e.message : 'Erro ines
 export const field = (e: FormEvent<HTMLFormElement>, n: string) => String(new FormData(e.currentTarget).get(n) ?? '');
 export type Api = <T>(path: string, init?: Parameters<typeof call>[2]) => Promise<T>;
 
-type Fixed = { to: string; sats: bigint; fee?: { to: string; sats: bigint } };
+type Fixed = { to: string; sats: bigint; fee?: { to: string; sats: bigint }; asset?: string };
 
 type Plan = ReturnType<Wallet['prepare']> | ReturnType<Wallet['prepareWithdrawal']>;
 type Paid = Signed & { broadcast?: boolean };
@@ -20,6 +20,7 @@ export function Send({ wallet, api, fixed, operationId, sponsorBase = '/v1/withd
   wallet: Wallet; api?: Api; fixed?: Fixed; operationId?: string; sponsorBase?: string; onBack?: () => void;
 }) {
   const [plan, setPlan] = useState<Plan>();
+  const unit = fixed?.asset === USDT_ASSET ? 'USDt' : 'DePix';
   // Kept per withdrawal: a retry re-sends this same transaction, which the network accepts only once.
   const [paid, setPaid] = useState<Paid | null>(() => {
     try { return operationId ? JSON.parse(localStorage.getItem(PAID(operationId)) ?? 'null') : null; } catch { return null; }
@@ -36,7 +37,7 @@ export function Send({ wallet, api, fixed, operationId, sponsorBase = '/v1/withd
       if (operationId && api) {
         const coin = await api<SponsorCoin>(`${sponsorBase}/${operationId}/sponsor/reserve`, { method: 'POST' });
         setPlan(wallet.prepareWithdrawal(to, sats, fixed?.fee, coin));
-      } else setPlan(wallet.prepare(to, sats, fixed?.fee));
+      } else setPlan(wallet.prepare(to, sats, fixed?.fee, fixed?.asset));
     } catch (err) { setError(text(err)); }
     setBusy(false);
   }
@@ -76,7 +77,7 @@ export function Send({ wallet, api, fixed, operationId, sponsorBase = '/v1/withd
   if (plan) return (
     <section>
       <h2>Confira antes de assinar</h2>
-      <p>Valor: <strong>{formatSats(plan.sats)} DePix</strong><br />
+      <p>Valor: <strong>{formatSats(plan.sats)} {unit}</strong><br />
         {plan.providerFee && <>Taxa do provedor: {formatSats(plan.providerFee.sats)} DePix<br /></>}
         Taxa da rede: {plan.sponsored ? 'paga pela carteira' : `${formatSats(plan.fee)} L-BTC`}</p>
       <p className="soft">Destino</p><code>{plan.to}</code>
@@ -87,9 +88,9 @@ export function Send({ wallet, api, fixed, operationId, sponsorBase = '/v1/withd
   );
   return (
     <section>
-      <h2>{fixed ? 'Pagar o saque com sua carteira' : 'Enviar DePix'}</h2>
+      <h2>{fixed ? 'Pagar o saque com sua carteira' : `Enviar ${unit}`}</h2>
       <form onSubmit={prepare}>
-        {fixed ? <><p>{formatSats(fixed.sats)} DePix para</p><code>{fixed.to}</code>{fixed.fee && <p>mais {formatSats(fixed.fee.sats)} DePix de taxa do provedor, na mesma transação. A taxa da rede é paga pela carteira.</p>}</> : <>
+        {fixed ? <><p>{formatSats(fixed.sats)} {unit} para</p><code>{fixed.to}</code>{fixed.fee && <p>mais {formatSats(fixed.fee.sats)} DePix de taxa do provedor, na mesma transação. A taxa da rede é paga pela carteira.</p>}</> : <>
           <label>Endereço Liquid<textarea name="to" rows={3} required spellCheck={false} /></label>
           <label>Valor em DePix<input name="amount" inputMode="decimal" placeholder="10,00" required /></label>
           <p className="soft">Envios comuns pagam a taxa da rede em L-BTC desta carteira.</p></>}

@@ -77,6 +77,30 @@ paths:
     get:
       parameters: [{ $ref: "#/components/parameters/Id" }]
       responses: { "200": { description: Operação }, "404": { $ref: "#/components/responses/Problem" } }
+  /v1/brswap/quote:
+    get:
+      parameters:
+        - { name: amount, in: query, required: true, schema: { type: number, exclusiveMinimum: 0 } }
+        - { name: source_asset, in: query, required: true, schema: { type: string, enum: [depix, usdt_liquid] } }
+        - { name: destination_chain, in: query, required: true, schema: { type: string, maxLength: 20 } }
+        - { name: destination_asset, in: query, required: true, schema: { type: string, maxLength: 40 } }
+      responses: { "200": { description: "Cotação da BrSwap; destination_amount é null quando não há como cotar" }, "422": { $ref: "#/components/responses/Problem" }, "503": { $ref: "#/components/responses/Problem" } }
+  /v1/brswap/orders:
+    get:
+      responses: { "200": { description: "Até 50 conversões da conta, mais recentes primeiro" } }
+    post:
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [amount, source_asset, destination_chain, destination_asset, recipient_address], properties: { amount: { type: number }, source_asset: { type: string, enum: [depix, usdt_liquid] }, destination_chain: { type: string }, destination_asset: { type: string }, recipient_address: { type: string, maxLength: 200 }, refund_address: { type: string, maxLength: 200 } } } } }
+      responses: { "201": { description: "Ordem criada. deposit_address é o endereço Liquid para onde a carteira envia o ativo de origem" }, "422": { $ref: "#/components/responses/Problem" }, "503": { $ref: "#/components/responses/Problem" } }
+  /v1/brswap/orders/{id}:
+    get:
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: "Conversão; o estado é atualizado na BrSwap quando ela responde" }, "404": { $ref: "#/components/responses/Problem" } }
+  /v1/webhooks/brswap:
+    post:
+      security: [{ brswapSignature: [] }]
+      responses: { "200": { description: Recebido }, "401": { $ref: "#/components/responses/Problem" }, "503": { $ref: "#/components/responses/Problem" } }
   /v1/webhooks/depixapp:
     post:
       security: [{ depixSignature: [] }]
@@ -399,6 +423,7 @@ components:
     operator: { type: http, scheme: bearer }
     depixSignature: { type: apiKey, in: header, name: X-DePix-Signature }
     p2dSignature: { type: apiKey, in: header, name: X-P2D-Signature, description: "v1=<HMAC-SHA256 de timestamp.corpo>, com X-P2D-Timestamp" }
+    brswapSignature: { type: apiKey, in: header, name: X-BrSwap-Signature, description: "t=<unix>,v1=<HMAC-SHA256 de t.corpo com o API Secret da BrSwap>" }
   parameters:
     Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     Ref: { name: id, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,80}$" }, description: Id do DePix App (tkt_…, prd_…) }

@@ -1,5 +1,6 @@
 // Local demo only (npm run demo): the real API and wallet, with the test stand-ins for DePix App, Pix2DePix and
 // Esplora and an embedded PostgreSQL (PGlite). No real key is used and nothing leaves this computer. Never deploy it.
+// Exception: DEMO_DEPIX_API_KEY=sk_test_... talks to the real DePix App sandbox (nothing is paid) instead of its stand-in.
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -41,18 +42,26 @@ await p2d.start();
 const depixApp = new FakeDepixApp();
 await depixApp.start();
 depixApp.addKey('sk_live_DEMO_SEM_VALOR', { live: true, merchantId: null, slug: '', name: 'Operador demo' });
+// The real DePix App sandbox, only with a test key: the demo must never move real money.
+const sandboxKey = process.env.DEMO_DEPIX_API_KEY?.trim();
+if (sandboxKey !== undefined && sandboxKey !== '' && !/^sk_test_[0-9A-Za-z_]+$/.test(sandboxKey)) {
+  console.error('DEMO_DEPIX_API_KEY so aceita chave sk_test_ (sandbox da DePix App). Nada foi iniciado com ela.');
+  process.exit(1);
+}
+const realSandbox = Boolean(sandboxKey);
 
 // 3. The API. Every secret is random and lives only in this process; the DePix App key only has the required shape.
 const config = loadConfig({
   DATABASE_URL: databaseUrl, DATA_KEY: randomBytes(32).toString('hex'), HMAC_KEY: randomBytes(32).toString('hex'),
-  WEBHOOK_SECRET: randomBytes(24).toString('hex'), DEPIX_API_KEY: 'sk_live_DEMO_SEM_VALOR', WEB_ORIGIN: 'https://demo.invalid',
+  WEBHOOK_SECRET: randomBytes(24).toString('hex'), DEPIX_API_KEY: realSandbox ? sandboxKey! : 'sk_live_DEMO_SEM_VALOR', WEB_ORIGIN: 'https://demo.invalid',
   OPERATOR_MNEMONIC: newWallet().words, ESPLORA_URL: esplora.url, PORT: String(API_PORT), LOG_LEVEL: 'warn',
 });
 // The real config only accepts https; the demo page and the DePix App stand-in are served over http on this computer.
 // DEMO_WEB_ORIGIN=http://127.0.0.1:3000 when another program holds localhost:3000 on IPv6.
 config.webOrigin = process.env.DEMO_WEB_ORIGIN ?? `http://localhost:${WEB_PORT}`;
-config.depixApiUrl = depixApp.url;
-const app = await createApp(config, new FakeProvider(), (key) => new Pix2DepixClient(p2d.url, key, { sleep: async () => {} }));
+if (!realSandbox) config.depixApiUrl = depixApp.url;
+// With the sandbox key, deposits and withdrawals use the real DePix App provider (the API's default).
+const app = await createApp(config, realSandbox ? undefined : new FakeProvider(),(key) => new Pix2DepixClient(p2d.url, key, { sleep: async () => {} }));
 await app.listen(API_PORT, '127.0.0.1');
 const panelToken = await createOperator(app.get(DB), 'demo', 'operator');
 
@@ -71,10 +80,13 @@ createServer(async (q, r) => {
 }).listen(WEB_PORT, '127.0.0.1');
 
 console.log(`
-Demo local pronta (nada aqui e real nem sai deste computador):
+${realSandbox
+    ? `Demo local com o SANDBOX REAL da DePix App (${config.depixApiUrl}, chave ${sandboxKey!.slice(0, 8)}...${sandboxKey!.slice(-4)}): nada e pago.
+  Deposito, painel e comerciante falam com a DePix App; o webhook dela nao chega aqui, a situacao vem da consulta periodica.`
+    : 'Demo local pronta (nada aqui e real nem sai deste computador):'}
   Carteira:  ${config.webOrigin}
   Painel:    ${config.webOrigin}/painel  token do operador: ${panelToken}
   API:       http://localhost:${API_PORT}   Esplora simulado: ${esplora.url}${esplora.rateLimited !== undefined ? `  (respondendo 429, Retry-After ${esplora.rateLimited} s)` : ''}
   Banco:     ${process.env.DEMO_DATABASE_URL ? 'DEMO_DATABASE_URL' : 'PGlite em memoria (apagado ao sair)'}
-Area do comerciante: Pix2DePix p2d_test_good / p2d_live_good; DePix App sk_test_good / sk_live_good (simuladores).
+Area do comerciante: Pix2DePix p2d_test_good / p2d_live_good (simulador); DePix App ${realSandbox ? 'com uma chave sk_test_ real de comerciante' : 'sk_test_good / sk_live_good (simulador)'}.
 Ctrl+C para sair.`);

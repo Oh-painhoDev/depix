@@ -22,6 +22,10 @@ const schema = z.object({
   P2D_RATE_LIMIT_PER_MINUTE: int(100),
   SPONSOR_MAX_FEE_SATS: int(500),
   SPONSOR_DAILY_SATS: int(100_000),
+  // BrSwap partner keys (conversions to other networks). Optional: without them the conversion route answers 503.
+  BRSWAP_API_URL: z.url({ protocol: /^https$/ }).default('https://brswap.me/api/v1'),
+  BRSWAP_API_KEY: z.string().min(1).optional(),
+  BRSWAP_API_SECRET: z.string().min(1).optional(),
   PORT: int(3001),
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
   LOG_LEVEL: z.enum(['debug', 'log', 'warn', 'error', 'fatal']).default('log'),
@@ -44,6 +48,7 @@ export function loadConfig(env: Record<string, string | undefined>) {
     rateLimit: e.RATE_LIMIT_PER_MINUTE, minCents: e.MIN_CENTS, maxCents: e.MAX_CENTS, dailyCents: e.DAILY_CENTS,
     hourlyLimit: e.HOURLY_OPERATION_LIMIT, operatorMnemonic: e.OPERATOR_MNEMONIC, esploraUrl: e.ESPLORA_URL, pix2depixUrl: e.P2D_API_URL, p2dTimeoutMs: e.P2D_TIMEOUT_MS, p2dRatePerMinute: e.P2D_RATE_LIMIT_PER_MINUTE,
     sponsorMaxFeeSats: e.SPONSOR_MAX_FEE_SATS, sponsorDailySats: e.SPONSOR_DAILY_SATS, reconcileSeconds: e.RECONCILE_SECONDS,
+    brswapApiUrl: e.BRSWAP_API_URL, brswapApiKey: e.BRSWAP_API_KEY, brswapApiSecret: e.BRSWAP_API_SECRET,
   };
 }
 export type Config = ReturnType<typeof loadConfig>;

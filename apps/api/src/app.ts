@@ -24,6 +24,7 @@ import { LiquidChain } from './liquid-chain.js';
 import { Pix2DepixClient, type Pix2DepixFactory } from './pix2depix.js';
 import { CONFIG, DB, DEPIX_CLIENT, PIX2DEPIX, PROVIDER } from './tokens.js';
 import { WebhookController } from './webhooks.js';
+import { BrswapController, BrswapService, BrswapWebhookController } from './brswap-routes.js';
 
 @Controller()
 class HealthController {
@@ -43,7 +44,7 @@ class AppModule implements OnApplicationShutdown {
     return {
       module: AppModule,
       imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: config.rateLimit }])],
-      controllers: [HealthController, AuthController, OperationController, SponsorController, MerchantController, P2dWebhookController, WebhookController, AdminController, AdminP2dController, AdminDepixController, DepixMerchantController, DepixMerchantWebhookController],
+      controllers: [HealthController, AuthController, OperationController, SponsorController, MerchantController, P2dWebhookController, WebhookController, AdminController, AdminP2dController, AdminDepixController, DepixMerchantController, DepixMerchantWebhookController, BrswapController, BrswapWebhookController],
       providers: [
         { provide: DB, useValue: db },
         { provide: CONFIG, useValue: config },
@@ -52,7 +53,7 @@ class AppModule implements OnApplicationShutdown {
         { provide: PIX2DEPIX, useValue: pix2depix },
         { provide: DEPIX_CLIENT, useValue: new DepixAppClient(config.depixApiUrl, config.depixApiKey) },
         { provide: APP_GUARD, useClass: ThrottlerGuard },
-        OperationService, DepixMerchantService, Reconciler, SponsorService, MerchantService, P2dEventService, LiquidChain, SessionGuard, OperatorGuard,
+        OperationService, DepixMerchantService, Reconciler, SponsorService, MerchantService, P2dEventService, LiquidChain, SessionGuard, OperatorGuard, BrswapService,
       ],
     };
   }

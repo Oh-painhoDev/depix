@@ -150,3 +150,45 @@ describe('the merchant default address', () => {
     expect(openWallet(L, words, esploraUrl).merchantAddress()).toBe(openWallet(L, words, esploraUrl).merchantAddress());
   });
 });
+
+// USDt on Liquid, from the BrSwap partner documentation (usdt_liquid). Checked again before any real transfer.
+const USDT = 'ce091c998b83c78bb71a632313ba3760f1763d9cfcffae02258ffa9865a37bd2';
+
+/** Like `funded`, but the coin is USDt, with a little L-BTC for the network fee. */
+async function fundedUsdt(usdt: bigint, lbtc: bigint) {
+  const w = openWallet(L, newMnemonic(L), esploraUrl), from = stranger();
+  await w.sync();
+  const script = from.address(0).address().scriptPubkey().toString();
+  const prev = L.Transaction.fromString(`02000000` + '00' + '01' + '22'.repeat(32) + '00000000' + '00' + 'ffffffff'
+    + '02' + explicitOutput(USDT, usdt, script) + explicitOutput(LBTC, lbtc + 10_000n, script) + '00000000');
+  const coin = (i: number, asset: string, v: bigint) => new L.ExternalUtxo(i, prev, L.TxOutSecrets.fromExplicit(new L.AssetId(asset), v), from.maxWeightToSatisfy(), true);
+  const to = L.Address.parse(w.address(), net);
+  const pset = net.txBuilder().addExternalUtxos([coin(0, USDT, usdt), coin(1, LBTC, lbtc + 10_000n)])
+    .addRecipient(to, usdt, new L.AssetId(USDT)).addLbtcRecipient(to, lbtc).drainLbtcTo(from.address(1).address()).finish(from);
+  w.track(pset.extractTx().toString());
+  return w;
+}
+
+describe('a USDt transfer', () => {
+  const provider = stranger().address(0).address().toString();
+
+  test('sends the USDt amount and pays the network fee in L-BTC', async () => {
+    const w = await fundedUsdt(100_000_000n, 5_000n);
+    expect(w.assetBalance(USDT)).toBe(100_000_000n);
+    const signed = w.prepare(provider, 50_000_000n, undefined, USDT).sign();
+    expect(w.prepare(provider, 50_000_000n, undefined, USDT).fee).toBeGreaterThan(0n);
+    expect(L.Transaction.fromString(signed.hex).txid().toString()).toBe(signed.txid);
+  });
+
+  test('the USDt balance goes down after sending, the DePix balance does not move', async () => {
+    const w = await fundedUsdt(100_000_000n, 5_000n);
+    w.track(w.prepare(provider, 30_000_000n, undefined, USDT).sign().hex);
+    expect(w.assetBalance(USDT)).toBe(70_000_000n);
+    expect(w.balance().depix).toBe(0n);
+  });
+
+  test('refuses more USDt than the wallet holds, naming the asset', async () => {
+    const w = await fundedUsdt(100_000_000n, 5_000n);
+    expect(() => w.prepare(provider, 200_000_000n, undefined, USDT)).toThrow('Saldo de USDT insuficiente');
+  });
+});

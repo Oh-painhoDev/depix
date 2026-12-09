@@ -23,6 +23,7 @@ npm run demo
 - Área do comerciante: chaves do simulador `p2d_test_good` e `p2d_live_good` (Pix2DePix) ou `sk_test_good` e `sk_live_good` (DePix App), sandbox e produção simulada.
 - Painel, aba DePix App: usa a chave do operador do simulador, sem perfil de comerciante; verificação e tickets funcionam.
 - `DEMO_WEB_ORIGIN=http://127.0.0.1:3000 npm run demo` quando outro programa ocupa `localhost:3000`; abra então a carteira em http://127.0.0.1:3000.
+- `DEMO_DEPIX_API_KEY=sk_test_... npm run demo` troca o simulador da DePix App pelo **sandbox real** dela (nada é pago): depósito, painel e comerciante falam com `api.depixapp.com`; Pix2DePix e Esplora continuam simulados. Só aceita chave `sk_test_`. O webhook da DePix App não chega ao computador local; a situação vem da consulta periódica (a cada 60 s). No PowerShell: `$env:DEMO_DEPIX_API_KEY = 'sk_test_SUA_CHAVE'; npm run demo`.
 - `npm run demo -- --skip-build` reaproveita o último build.
 - `DEMO_ESPLORA_429=30 npm run demo` faz o Esplora responder 429 com Retry-After de 30 s, para ver a carteira lidar com isso.
 - `DEMO_DATABASE_URL=postgres://...` usa um PostgreSQL de verdade. O PGlite atende uma conexão por vez, então concorrência real (pedidos simultâneos, travas) só é exercitada no PostgreSQL.

@@ -2,6 +2,8 @@ import type * as Lwk from 'lwk_wasm';
 
 /** DePix on Liquid mainnet. */
 export const ASSET = '02f22f8d9c76ab41661a2729e4752e2c5d1a263012141b86ea98af5472df5189';
+/** USDt on Liquid (BrSwap partner documentation). Only sends in this asset pass it explicitly. */
+export const USDT_ASSET = 'ce091c998b83c78bb71a632313ba3760f1763d9cfcffae02258ffa9865a37bd2';
 const ESPLORA = process.env.NEXT_PUBLIC_ESPLORA_URL || 'https://blockstream.info/liquid/api';
 
 const normalize = (words: string) => words.trim().toLowerCase().split(/\s+/).join(' ');
@@ -98,7 +100,7 @@ export function openWallet(lwk: typeof Lwk, input: string, esplora = ESPLORA) {
   const of = (b: Lwk.Balance, id: string): bigint => BigInt(b.entries().get(id) ?? 0);
   const depixBalance = () => of(wollet.balance(), ASSET);
 
-  function check(to: string, sats: bigint, providerFee?: Fee) {
+  function check(to: string, sats: bigint, providerFee?: Fee, asset: string = ASSET) {
     if (sats <= 0n || (providerFee && providerFee.sats <= 0n)) throw new Error('Valor inválido');
     let address: Lwk.Address;
     try { address = lwk.Address.parse(to.trim(), net); } catch {
@@ -112,16 +114,19 @@ export function openWallet(lwk: typeof Lwk, input: string, esplora = ESPLORA) {
       try { feeAddress = new lwk.Address(providerFee.to); } catch { /* reported below */ }
       if (!feeAddress || feeAddress.isBlinded() || feeAddress.isMainnet() !== net.isMainnet()) throw new Error('Endereço de taxa inválido');
     }
-    if (depixBalance() < sats + (providerFee?.sats ?? 0n)) throw new Error('Saldo de DePix insuficiente');
+    const held = of(wollet.balance(), asset);
+    const feeInDepix = asset === ASSET ? (providerFee?.sats ?? 0n) : 0n;
+    if (asset !== ASSET && providerFee) throw new Error('Taxa do provedor só existe em DePix');
+    if (held < sats + feeInDepix) throw new Error(asset === ASSET ? 'Saldo de DePix insuficiente' : 'Saldo de USDT insuficiente');
     return { address, feeAddress };
   }
 
-  function build(start: (b: Lwk.TxBuilder) => Lwk.TxBuilder, address: Lwk.Address, sats: bigint, feeAddress?: Lwk.Address, providerFee?: Fee, lbtcChange?: Lwk.Address) {
+  function build(start: (b: Lwk.TxBuilder) => Lwk.TxBuilder, address: Lwk.Address, sats: bigint, feeAddress?: Lwk.Address, providerFee?: Fee, lbtcChange?: Lwk.Address, asset: string = ASSET) {
     try {
-      // A non-confidential destination can only receive an explicit output.
+      // A non-confidential destination can only receive an explicit output. The provider fee is always DePix.
       let b = address.isBlinded()
-        ? start(net.txBuilder()).addRecipient(address, sats, new lwk.AssetId(ASSET))
-        : start(net.txBuilder()).addExplicitRecipient(address, sats, new lwk.AssetId(ASSET));
+        ? start(net.txBuilder()).addRecipient(address, sats, new lwk.AssetId(asset))
+        : start(net.txBuilder()).addExplicitRecipient(address, sats, new lwk.AssetId(asset));
       if (feeAddress) b = b.addExplicitRecipient(feeAddress, providerFee!.sats, new lwk.AssetId(ASSET));
       if (lbtcChange) b = b.drainLbtcToExplicit(lbtcChange);
       return b.finish(wollet);
@@ -134,6 +139,8 @@ export function openWallet(lwk: typeof Lwk, input: string, esplora = ESPLORA) {
     /** Fixed (index 0), unlike `address`, so it can be registered once as the Pix2DePix default address. */
     merchantAddress: () => wollet.address(0).address().toString(),
     balance: () => ({ depix: of(wollet.balance(), ASSET), lbtc: of(wollet.balance(), policy) }),
+    /** Any asset the wallet holds, by id. The balance shape above stays as it is for the existing screens. */
+    assetBalance: (asset: string = ASSET) => of(wollet.balance(), asset),
     transactions: () => wollet.transactions().map((t) => ({
       txid: t.txid().toString(), confirmed: t.height() !== undefined, depix: of(t.balance(), ASSET),
     })),
@@ -153,10 +160,10 @@ export function openWallet(lwk: typeof Lwk, input: string, esplora = ESPLORA) {
      * Builds without signing, so the user reviews the fee first. The user's wallet pays the network fee in L-BTC.
      * A provider fee is a second, unblinded DePix output: blinded, it counts as unpaid and the withdrawal is lost.
      */
-    prepare(to: string, sats: bigint, providerFee?: Fee) {
-      const { address, feeAddress } = check(to, sats, providerFee);
+    prepare(to: string, sats: bigint, providerFee?: Fee, asset: string = ASSET) {
+      const { address, feeAddress } = check(to, sats, providerFee, asset);
       if (this.balance().lbtc === 0n) throw new Error('Falta L-BTC para a taxa da rede');
-      const pset = build((b) => b, address, sats, feeAddress, providerFee);
+      const pset = build((b) => b, address, sats, feeAddress, providerFee, undefined, asset);
       let signed: Signed | undefined;
       return {
         to: to.trim(), sats, fee: wollet.psetDetails(pset).balance().fee(), providerFee, sponsored: false,

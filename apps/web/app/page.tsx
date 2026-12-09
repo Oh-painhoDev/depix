@@ -8,6 +8,7 @@ import { newMnemonic, nextSyncDelay, openWallet, SyncError, type Wallet } from '
 import { MerchantArea } from '../components/merchant';
 import { MerchantDepixArea } from '../components/merchant-depix';
 import { Copyable, field, Send, text, type Api } from '../components/ui';
+import { Converter } from '../components/converter';
 
 const STORE = 'depix-wallet';
 const STATUS: Record<string, string> = {
@@ -119,7 +120,7 @@ function Unlock({ box, onOpen, onForget }: { box: Box; onOpen: (words: string) =
   );
 }
 
-type Screen = 'home' | 'deposit' | 'withdraw' | 'send' | 'receive' | 'merchant';
+type Screen = 'home' | 'deposit' | 'withdraw' | 'send' | 'receive' | 'merchant' | 'convert';
 
 function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
   const token = useRef('');
@@ -191,6 +192,7 @@ function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
   if (screen === 'deposit' || screen === 'withdraw') return <PixForm kind={screen} wallet={wallet} api={api} onDone={setSelected} onBack={back} />;
   if (screen === 'send') return <Send wallet={wallet} onBack={back} />;
   if (screen === 'merchant') return <MerchantHub wallet={wallet} api={api} onBack={back} />;
+  if (screen === 'convert') return <Converter wallet={wallet} api={api} onBack={back} />;
   if (screen === 'receive') return <section><h1>Receber DePix</h1><Copyable value={wallet.address()} qr /><p className="soft">Envie só DePix ou L-BTC pela rede Liquid. Outras redes e moedas se perdem.</p><button className="alt" onClick={back}>Voltar</button></section>;
   return (
     <>
@@ -204,6 +206,7 @@ function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
           <button onClick={() => setScreen('deposit')}>Depositar</button><button onClick={() => setScreen('withdraw')}>Sacar</button>
           <button className="alt" onClick={() => setScreen('send')}>Enviar</button><button className="alt" onClick={() => setScreen('receive')}>Receber</button>
         </div>
+        <button className="alt" style={{ marginTop: '.5rem', width: '100%' }} onClick={() => setScreen('convert')}>Converter para outra rede</button>
         <button className="alt" style={{ marginTop: '.5rem', width: '100%' }} onClick={() => setScreen('merchant')}>Área do comerciante</button>
       </section>
       <section>

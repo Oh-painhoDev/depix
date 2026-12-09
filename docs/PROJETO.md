@@ -43,7 +43,7 @@ Situação em 4/12/2026: **código pronto e testado, ainda não implantado e nun
 | Operações da API documentadas | 75, em 66 caminhos |
 | Requisitos funcionais | 23 (RF-01 a RF-23) |
 | Decisões de arquitetura registradas | 26 (ADR-01 a ADR-26) |
-| Testes automatizados | 213 na API e 27 na carteira, todos passando |
+| Testes automatizados | 227 na API e 33 na carteira, todos passando (9/12/2026) |
 
 **Stack:** API em NestJS (Node 26, TypeScript) com PostgreSQL 17; carteira em Next.js 16 exportado como site estático, com a biblioteca LWK (Liquid Wallet Kit) da Blockstream; implantação com Docker e nginx; CI no GitHub Actions.
 
@@ -136,6 +136,7 @@ O acesso é por token de operador, com três papéis: suporte (consulta), operad
 | Integração | Para quê | Situação |
 |---|---|---|
 | **DePix App** (`api.depixapp.com`) | Depósito e saque Pix da pessoa física (produção e sandbox); checkouts, produtos e cobranças do comerciante com a chave dele; conta, verificação, logs de webhook e suporte no painel | Implementado e testado contra simulador. Falta chave `sk_live_` e autorização para atender clientes. As rotas `/api/agents/*` ficaram de fora |
+| **BrSwap** (`brswap.me`) | Conversão de DePiX e USDt em USDT de outras redes (Polygon, Ethereum, BNB Chain) pela API de parceiros | Implementado e testado contra uma BrSwap falsa. Falta a conta de parceiro com as chaves; o ID e as casas decimais do USDt na Liquid precisam ser conferidos antes de valor real |
 | **Pix2DePix** (`apiv2.pix2depix.com`) | Cobranças, split e saques do comerciante | Implementado e testado contra simulador. Verificador do sandbox real pronto (`npm run p2d:sandbox`); falta a chave |
 | **Rede Liquid** via **LWK** | Carteira: endereços, saldo, montagem e assinatura de transações | Implementado; assinatura conferida offline com transações reais da rede principal |
 | **Esplora** (Blockstream, público) | Saldo, histórico e transmissão; acompanhamento de confirmações | Implementado; sujeito a limite de uso (ver [seção 11](#11-revisão-problemas-conhecidos)) |
@@ -170,6 +171,7 @@ O acesso é por token de operador, com três papéis: suporte (consulta), operad
 | `auth.ts` | Desafio, sessão de 1 h e proteção das rotas do usuário |
 | `operations.ts` | Depósito, saque e histórico da pessoa física; limites e idempotência |
 | `depixapp.ts`, `provider.ts` | Cliente do DePix App (erros, `Retry-After`, nova tentativa em `idempotency_in_flight`) e verificação dos avisos dele |
+| `brswap.ts`, `brswap-routes.ts` | Conversão pela BrSwap: cliente da API de parceiros, verificação do webhook, rotas `/v1/brswap` e `/v1/webhooks/brswap` |
 | `webhooks.ts` | Recebe os avisos do DePix App, sem processar o mesmo aviso duas vezes |
 | `admin-depixapp.ts` | Aba DePix App do painel: conta, verificação, logs de webhook e tickets |
 | `merchant-depix.ts` | Comerciante pela DePix App: chave dele, checkouts, produtos, cobranças e avisos |
@@ -199,6 +201,7 @@ O acesso é por token de operador, com três papéis: suporte (consulta), operad
 | `006_pix2depix_complete.sql` | Ambientes, split, liquidações, eventos de webhook, transações Liquid, reconciliação |
 | `007_depixapp_complete.sql` | Identificador da transação, motivos de recusa e marca de sandbox nas operações; registro dos avisos já processados |
 | `008_depixapp_merchant.sql` | Comerciante pela DePix App: chaves cifradas, checkouts e pagamentos sem checkout |
+| `009_brswap.sql` | Conversões pela BrSwap: ordens, estado e endereço de depósito |
 
 Nenhuma migração apaga dados de usuários.
 
@@ -209,6 +212,7 @@ Nenhuma migração apaga dados de usuários.
 | `app/page.tsx` | Todas as telas da carteira |
 | `app/painel/page.tsx` | Painel interno |
 | `components/merchant.tsx` | Área do comerciante pelo Pix2DePix |
+| `components/converter.tsx` | Tela Converter: cotação, criação da conversão e envio do depósito |
 | `components/merchant-depix.tsx` | Área do comerciante pela DePix App: checkouts, produtos, cobranças e conta |
 | `components/merchant-guide.tsx` | Guia do comerciante na tela |
 | `components/admin-p2d.tsx` | Aba Pix2DePix do painel |
@@ -227,6 +231,8 @@ Nenhuma migração apaga dados de usuários.
 | `apps/api/test/domain.test.ts` | Validações, cifragem, estados, configuração |
 | `apps/api/test/depixapp.test.ts` | Contrato com o DePix App, erros 409/429/503 e avisos repetidos |
 | `apps/api/test/sandbox.test.ts` | Pessoa física com chave `sk_test_` |
+| `apps/api/test/brswap.test.ts`, `brswap-routes.test.ts` | Cliente da BrSwap, assinatura do webhook e rotas da conversão (14 testes) |
+| `apps/web/test/convert.test.ts` | Conversão exata de valores decimais em unidades base |
 | `apps/api/test/admin-depixapp.test.ts` | Aba DePix App do painel |
 | `apps/api/test/merchant-depix.test.ts` | Comerciante pela DePix App |
 | `apps/api/test/sponsor.test.ts` | Taxa da rede paga pelo operador e tentativas de fraude |
@@ -275,6 +281,7 @@ Todas as etapas ocorreram entre 2 e 4/12/2026.
 | 12 | **Execução e revisão** | Sistema rodado de ponta a ponta localmente; revisão geral com 6 problemas encontrados |
 | 13 | **Correções da revisão** | Os 6 problemas resolvidos e testados, `npm run demo` conferido em clone limpo, CI com imagens Docker; enviado ao GitHub em branch próprio |
 | 14 | **DePix App completo** (4/12) | Tudo da documentação da DePix App, menos `/api/agents/*`: sandbox `sk_test_` para pessoa física, taxas na tela, motivos de recusa, txid do saque, erros 409/429/503 com `Retry-After`, avisos sem repetição; aba DePix App no painel; comerciante pela DePix App com checkouts, produtos e cobranças recorrentes; simulador na demo. Juntado ao `main` pelo pull request #1, com o CI passando |
+| 15 | **Conversão pela BrSwap** (9/12) | Cliente da API de parceiros, rotas e webhook assinado, tabela de conversões (migração 009), envio de USDt Liquid e tela Converter na carteira. Commit `48ccd3e` no branch `feat/demo-sandbox-depixapp` |
 
 Cada etapa também está registrada no histórico de [DOCUMENTACAO.md](DOCUMENTACAO.md#22-histórico-de-alterações).
 
@@ -301,7 +308,7 @@ A lista completa, com alternativas e riscos aceitos, está na [seção 19 da ref
 
 ## 9. Qualidade: testes e verificações
 
-**Automatizados (última execução em 4/12/2026):** 213 testes na API e 27 na carteira, todos passando; nenhuma vulnerabilidade conhecida nas dependências; os dois builds compilam.
+**Automatizados (última execução em 9/12/2026):** 227 testes na API, em 12 arquivos, e 33 na carteira, todos passando. A suíte da API rodou com PostgreSQL 17 local, em banco de teste descartável. Nenhuma vulnerabilidade conhecida nas dependências (último `npm audit` em 4/12/2026); os dois builds compilam.
 
 **Como os testes funcionam sem rede:** as transações Liquid são montadas e assinadas offline a partir de transações inventadas; um servidor Esplora local responde com um cabeçalho de bloco real; DePix App e Pix2DePix são imitados por simuladores que seguem a documentação deles. Os simuladores existem só nos testes.
 
@@ -356,6 +363,14 @@ Encontrados em 4/12/2026, durante a integração completa da DePix App:
 | 8 | A DePix App aceita 2 depósitos por minuto por chave; todas as pessoas físicas dividem a chave do operador | Aberto: a carteira mostra "tente de novo em N segundos". Pedir aumento à DePix App antes de abrir ao público |
 | 9 | Na máquina de desenvolvimento, outro programa ocupa `localhost:3000` em IPv6 | Contornado na demo com `DEMO_WEB_ORIGIN=http://127.0.0.1:3000` |
 
+Encontrados em 9/12/2026, na conversão pela BrSwap (ainda não conferidos com a BrSwap real):
+
+| # | Problema | Situação |
+|---|---|---|
+| 10 | O ID do USDt na Liquid (`ce091c99…`) e as 8 casas decimais vêm da documentação da BrSwap, sem conferência num explorer | Aberto: conferir antes de qualquer envio real; a carteira usa esses valores para montar a transação |
+| 11 | A documentação da BrSwap indica mínimos diferentes para DePiX para BTC (290 e 500) | Aberto: confirmar o valor com a BrSwap |
+| 12 | A documentação da BrSwap não diz a tolerância de valor do depósito nem se a API aceita carteiras de terceiros | Aberto: perguntar à BrSwap |
+
 Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira; saldo do operador visível na rede; dependência de bibliotecas em versão 0.x; o servidor Esplora vê os endereços dos usuários.
 
 ---
@@ -371,6 +386,7 @@ Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira;
 |---|---|
 | Parecer jurídico (BACEN, KYC/PLD, LGPD) | Abrir ao público |
 | Autorização escrita do DePix App para atender clientes | Pessoa física |
+| Conta de parceiro da BrSwap, com `X-API-Key` e `X-API-Secret` (variáveis `BRSWAP_API_KEY` e `BRSWAP_API_SECRET`, nunca no chat) | Conversão pela BrSwap |
 | Chave `sk_live_` e Webhook Secret do DePix App (e `sk_test_` para testar) | Pessoa física e painel |
 | Pedido de aumento do limite de 2 depósitos por minuto | Pessoa física com muitos usuários |
 | Chaves `p2d_test_` e `p2d_live_` com os segredos | Área do comerciante (Pix2DePix) |
