@@ -41,7 +41,8 @@ services:
       # The browser calls this Esplora directly, so it must be public and https (the API's may be internal).
       args:
         NEXT_PUBLIC_API_URL: "${API_URL:?}"
-        NEXT_PUBLIC_ESPLORA_URL: "${NEXT_PUBLIC_ESPLORA_URL:-https://blockstream.info/liquid/api}"
+        # One URL or a comma-separated list; the wallet moves to the next when one fails.
+        NEXT_PUBLIC_ESPLORA_URL: "${NEXT_PUBLIC_ESPLORA_URL:-https://blockstream.info/liquid/api,https://liquid.network/api}"
     ports: ["127.0.0.1:3000:80"]
     restart: unless-stopped
 volumes: { db: {} }

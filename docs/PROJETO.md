@@ -43,7 +43,7 @@ Situação em 4/12/2026: **código pronto e testado, ainda não implantado e nun
 | Operações da API documentadas | 75, em 66 caminhos |
 | Requisitos funcionais | 23 (RF-01 a RF-23) |
 | Decisões de arquitetura registradas | 26 (ADR-01 a ADR-26) |
-| Testes automatizados | 246 na API e 33 na carteira, todos passando (9/12/2026, na VPS) |
+| Testes automatizados | 246 na API e 36 na carteira, todos passando (9/12/2026, na VPS) |
 
 **Stack:** API em NestJS (Node 26, TypeScript) com PostgreSQL 17; carteira em Next.js 16 exportado como site estático, com a biblioteca LWK (Liquid Wallet Kit) da Blockstream; implantação com Docker e nginx; CI no GitHub Actions.
 
@@ -289,6 +289,7 @@ Todas as etapas ocorreram entre 2 e 4/12/2026.
 | 15 | **Conversão pela BrSwap** (9/12) | Cliente da API de parceiros, rotas e webhook assinado, tabela de conversões (migração 009), envio de USDt Liquid e tela Converter na carteira. Commit `48ccd3e` no branch `feat/demo-sandbox-depixapp` |
 | 16 | **Comerciante PDV DePix** (9/12) | Conexão da chave `at_` de cada comerciante, matrícula da loja e cobranças Pix com status consultado na PDV DePix (migração 010) |
 | 17 | **Produção sem a chave da DePix App** (9/12) | A API sobe sem `DEPIX_API_KEY` e `WEBHOOK_SECRET`: depósito e saque Pix da pessoa física desligados (503 e escondidos na carteira), o resto funciona. Trabalho passa a rodar na VPS (testes em containers isolados) |
+| 18 | **Dois Esploras na carteira** (9/12) | O Esplora público da Blockstream respondeu 429 sem CORS em produção. A carteira passa a usar também o da `liquid.network`: se um falha, a mesma sincronização segue no outro, e o que falhou fica em pausa |
 
 Cada etapa também está registrada no histórico de [DOCUMENTACAO.md](DOCUMENTACAO.md#22-histórico-de-alterações).
 
@@ -315,7 +316,7 @@ A lista completa, com alternativas e riscos aceitos, está na [seção 19 da ref
 
 ## 9. Qualidade: testes e verificações
 
-**Automatizados (última execução em 9/12/2026):** 246 testes na API, em 15 arquivos, e 33 na carteira, todos passando. A suíte da API rodou na VPS, em container com PostgreSQL 17 descartável e isolado da produção. Nenhuma vulnerabilidade conhecida nas dependências (último `npm audit` em 4/12/2026); os dois builds compilam.
+**Automatizados (última execução em 9/12/2026):** 246 testes na API, em 15 arquivos, e 36 na carteira, todos passando. A suíte da API rodou na VPS, em container com PostgreSQL 17 descartável e isolado da produção. Nenhuma vulnerabilidade conhecida nas dependências (último `npm audit` em 4/12/2026); os dois builds compilam.
 
 **Como os testes funcionam sem rede:** as transações Liquid são montadas e assinadas offline a partir de transações inventadas; um servidor Esplora local responde com um cabeçalho de bloco real; DePix App e Pix2DePix são imitados por simuladores que seguem a documentação deles. Os simuladores existem só nos testes.
 
@@ -381,7 +382,7 @@ Encontrados em 9/12/2026, na conversão pela BrSwap (ainda não conferidos com a
 | 14 | A PDV DePix não tem sandbox: o primeiro teste da área do comerciante já é uma cobrança real | Aberto: testar com valor mínimo |
 | 15 | Sem a chave `sk_live_` da DePix App, a pessoa física não deposita nem saca por Pix em produção | Aberto: quando houver a chave, basta colocá-la com o Webhook Secret no `.env` e reiniciar a API |
 
-Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira; saldo do operador visível na rede; dependência de bibliotecas em versão 0.x; o servidor Esplora vê os endereços dos usuários.
+Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira; saldo do operador visível na rede; dependência de bibliotecas em versão 0.x; os servidores Esplora (Blockstream e `liquid.network`) veem os endereços dos usuários.
 
 ---
 

@@ -13,10 +13,12 @@ const required = (name) => {
   return new URL(v).origin;
 };
 const api = required('NEXT_PUBLIC_API_URL');
-const esplora = new URL(process.env.NEXT_PUBLIC_ESPLORA_URL || 'https://blockstream.info/liquid/api').origin;
+// Every Esplora the wallet may use (one URL or a comma-separated list, as in lib/wallet.ts).
+const esploras = [...new Set((process.env.NEXT_PUBLIC_ESPLORA_URL || 'https://blockstream.info/liquid/api,https://liquid.network/api')
+  .split(',').map((u) => u.trim()).filter(Boolean).map((u) => new URL(u).origin))];
 const csp = [
   "default-src 'none'", `script-src 'self' 'wasm-unsafe-eval' ${[...hashes].join(' ')}`, "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:", "font-src 'self'", "manifest-src 'self'", `connect-src 'self' ${api} ${esplora}`,
+  "img-src 'self' data:", "font-src 'self'", "manifest-src 'self'", `connect-src 'self' ${api} ${esploras.join(' ')}`,
   "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join('; ');
 writeFileSync('nginx.conf', `server {

@@ -751,7 +751,7 @@ O mesmo serviço paga a taxa da rede dos **saques do comerciante** (Pix2DePix) e
 | Senha esquecida | Só com as 12 palavras; o app avisa antes de apagar |
 | Endereços | Confidenciais (`lq1…`), descriptor `wpkh` + SLIP-77 |
 | Conversão | Tela Converter: DePiX ou USDt Liquid para USDT em Polygon, Ethereum ou BNB Chain, pela BrSwap. A carteira envia exatamente o valor do `deposit_address` com o mesmo fluxo de revisão e assinatura do envio comum; o estado é consultado a cada 15 s |
-| Sincronização | Esplora a cada 2 min, 5 consultas em paralelo, 60 s no máximo; lista Pix a cada 30 s. Se falhar, nova tentativa em 10 s, 20 s, 40 s, 80 s (±20%, nunca antes do `Retry-After`); após 5 falhas seguidas para e mostra "Tentar de novo". Um 429 ou 503 pausa todos os pedidos àquele Esplora até o fim do `Retry-After` |
+| Sincronização | Esplora a cada 2 min, 5 consultas em paralelo, 60 s no máximo; lista Pix a cada 30 s. Se falhar, nova tentativa em 10 s, 20 s, 40 s, 80 s (±20%, nunca antes do `Retry-After`); após 5 falhas seguidas para e mostra "Tentar de novo". Um 429 ou 503 pausa todos os pedidos àquele Esplora até o fim do `Retry-After`; um erro de rede (como o 429 sem CORS da Blockstream, que o navegador não deixa ler) pausa por 30 s. Com mais de um Esplora, a mesma sincronização passa ao próximo na hora e a seguinte começa pelo que respondeu por último |
 | Endereço do comerciante | Índice 0 da carteira, sempre o mesmo; mostrado com Copiar na conta e no guia para cadastrar como endereço padrão no Pix2DePix |
 | Pagamento de saque | Guardado em `localStorage` `depix-paid:<id>`; "Transmitir de novo" reenvia a mesma transação |
 | Valores | Inteiros (`bigint`), nunca ponto flutuante |
@@ -829,7 +829,7 @@ A missão sugeria `P2D_API_KEY`, `P2D_WEBHOOK_SECRET` e `P2D_ENVIRONMENT`. Elas 
 | Variável | Obrigatória | Uso |
 |---|---|---|
 | `NEXT_PUBLIC_API_URL` | Sim, `https://` | Endereço da API; entra na CSP |
-| `NEXT_PUBLIC_ESPLORA_URL` | Não | Esplora que o navegador consulta; padrão blockstream.info. Entra no código e na CSP no build: trocar exige novo build. Precisa ser público e HTTPS, ao contrário do `ESPLORA_URL` da API. Se for próprio, exponha o cabeçalho `Retry-After` por CORS (`Access-Control-Expose-Headers`) |
+| `NEXT_PUBLIC_ESPLORA_URL` | Não | Esplora que o navegador consulta, ou lista separada por vírgulas tentada em ordem; padrão `https://blockstream.info/liquid/api,https://liquid.network/api`. Entra no código e na CSP no build: trocar exige novo build. Precisa ser público e HTTPS, ao contrário do `ESPLORA_URL` da API. Se for próprio, exponha o cabeçalho `Retry-After` por CORS (`Access-Control-Expose-Headers`) |
 
 Gerar uma chave:
 
@@ -934,9 +934,9 @@ $env:TEST_DATABASE_URL = 'postgres://USUARIO:SENHA@127.0.0.1:5432/depix_test'; n
 | `apps/api/test/esplora.test.ts` | 5 | 429 pausa pelo `Retry-After` sem nova requisição, tempo limite, scan da LWK para no primeiro 429, espera crescente, carteira do operador usa o `ESPLORA_URL` |
 | `apps/web/test/lib.test.ts` | 8 | Cofre, chave de login, valores, restauração, taxa estimada do DePix App |
 | `apps/web/test/wallet.test.ts` | 13 | Montagem e assinatura de saque, taxa explícita, troco do operador, endereço não confidencial, endereço fixo do comerciante |
-| `apps/web/test/sync.test.ts` | 6 | Sincronização contra Esplora em 429: erro tratado com `Retry-After`, poucas requisições, nada durante a pausa; espera entre tentativas |
+| `apps/web/test/sync.test.ts` | 9 | Sincronização contra Esplora em 429: erro tratado com `Retry-After`, poucas requisições, nada durante a pausa; espera entre tentativas; com dois Esploras, o ilegível é deixado na mesma sincronização e fica em pausa, e com todos recusando vale a menor pausa |
 
-Contagens da última rodada (9/12/2026): **246 na API e 33 na carteira, todos passando** (rodados na VPS, em containers isolados da produção). `npm audit` sem vulnerabilidades (última verificação em 4/12/2026).
+Contagens da última rodada (9/12/2026): **246 na API e 36 na carteira, todos passando** (rodados na VPS, em containers isolados da produção). `npm audit` sem vulnerabilidades (última verificação em 4/12/2026).
 
 **Demo local** (`npm run demo`, [README](../README.md#demo-local)): API e carteira reais com os simuladores dos testes (inclusive o da DePix App, `test/fake-depixapp.ts`) e PGlite, sem chave nem rede. Conferido na tela em 4/12/2026: aba Conta DePix App e suporte (chave mascarada, verificação, ticket aberto e listado) e comerciante DePix App no sandbox (conexão com `sk_test_good`, cobrança Pix de R$ 49,90 simulada até Concluído, cobrança mensal com multa de 2% e juros de 1% e link `/c/prd_…`). Conferido em clone limpo (`npm ci` + `npm run demo`). Com `DEMO_ESPLORA_429=30`, a carteira saiu de "Sincronizando…", mostrou o erro com a próxima tentativa respeitando o `Retry-After`, parou após o limite com "Tentar de novo" e fez 20 requisições ao todo (4 rodadas de 5 em paralelo), sem laço.
 
@@ -1045,6 +1045,7 @@ Mais recente primeiro.
 
 | Data | Alteração |
 |---|---|
+| 9/12/2026 | Carteira com dois Esploras (Blockstream e `liquid.network`): em produção o Esplora da Blockstream respondeu 429 sem cabeçalho CORS, que o navegador mostra como erro de rede. Agora um erro de rede também pausa aquele Esplora, e a mesma sincronização (ou envio) passa na hora para o próximo; quando todos recusam, a carteira espera a menor pausa pedida. `NEXT_PUBLIC_ESPLORA_URL` aceita uma lista separada por vírgulas (padrão: os dois) e a CSP libera todos. 3 testes novos em `sync.test.ts` |
 | 9/12/2026 | API pode rodar sem a chave da DePix App (pedido do responsável, que não tem a chave `sk_live_`): `DEPIX_API_KEY` e `WEBHOOK_SECRET` opcionais (vazias contam como ausentes; chave sem segredo é recusada). Sem a chave, `/v1/config` informa `pix: false`, depósito e saque da pessoa física respondem 503 `pix_unavailable` sem gravar nada, o webhook da DePix App (mesmo com `WEBHOOK_SECRET` e assinatura válida) e todas as rotas do painel DePix App respondem 503 `not_configured`, o reconciliador pula as operações Pix e a carteira esconde Depositar e Sacar. `docker-compose.yml` não exige mais as duas variáveis. Suíte da API: 246 testes, rodada na VPS |
 | 9/12/2026 | Área do comerciante pela PDV DePix (`pdvdepix.ts`, `pdv-merchant.ts`, migração 010, tela `merchant-pdv.tsx`): o comerciante conecta a própria chave `at_` (cifrada), faz a matrícula da loja e cria cobranças Pix; o status vem de `GET /transactions/{id}`. Sem webhook (a PDV DePix não documenta a assinatura), sem saques e sem sandbox (a PDV DePix não tem). `PDV_API_URL` opcional. Suíte da API: 238 testes |
 | 9/12/2026 | `docker-compose.yml` repassa `BRSWAP_API_URL`, `BRSWAP_API_KEY` e `BRSWAP_API_SECRET` à API; `BRSWAP_API_KEY` e `BRSWAP_API_SECRET` vazias contam como ausentes, para a API iniciar com a conversão desligada (antes, a variável vazia impedia a API de subir) |
