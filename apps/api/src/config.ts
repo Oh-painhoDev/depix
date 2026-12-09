@@ -24,6 +24,8 @@ const schema = z.object({
   SPONSOR_DAILY_SATS: int(100_000),
   // BrSwap partner keys (conversions to other networks). Optional: without them the conversion route answers 503.
   BRSWAP_API_URL: z.url({ protocol: /^https$/ }).default('https://brswap.me/api/v1'),
+  // PDV DEPIX partner API (merchant area): each merchant brings their own key, so only the address is configured.
+  PDV_API_URL: z.url({ protocol: /^https$/ }).default('https://pdvdepix.app'),
   // docker compose passes an unset variable as '', which means "not configured" here.
   BRSWAP_API_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
   BRSWAP_API_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
@@ -49,7 +51,7 @@ export function loadConfig(env: Record<string, string | undefined>) {
     rateLimit: e.RATE_LIMIT_PER_MINUTE, minCents: e.MIN_CENTS, maxCents: e.MAX_CENTS, dailyCents: e.DAILY_CENTS,
     hourlyLimit: e.HOURLY_OPERATION_LIMIT, operatorMnemonic: e.OPERATOR_MNEMONIC, esploraUrl: e.ESPLORA_URL, pix2depixUrl: e.P2D_API_URL, p2dTimeoutMs: e.P2D_TIMEOUT_MS, p2dRatePerMinute: e.P2D_RATE_LIMIT_PER_MINUTE,
     sponsorMaxFeeSats: e.SPONSOR_MAX_FEE_SATS, sponsorDailySats: e.SPONSOR_DAILY_SATS, reconcileSeconds: e.RECONCILE_SECONDS,
-    brswapApiUrl: e.BRSWAP_API_URL, brswapApiKey: e.BRSWAP_API_KEY, brswapApiSecret: e.BRSWAP_API_SECRET,
+    brswapApiUrl: e.BRSWAP_API_URL, brswapApiKey: e.BRSWAP_API_KEY, brswapApiSecret: e.BRSWAP_API_SECRET, pdvApiUrl: e.PDV_API_URL,
   };
 }
 export type Config = ReturnType<typeof loadConfig>;
