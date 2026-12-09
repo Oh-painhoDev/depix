@@ -5,10 +5,11 @@ export const ASSET = '02f22f8d9c76ab41661a2729e4752e2c5d1a263012141b86ea98af5472
 /** USDt on Liquid (BrSwap partner documentation). Only sends in this asset pass it explicitly. */
 export const USDT_ASSET = 'ce091c998b83c78bb71a632313ba3760f1763d9cfcffae02258ffa9865a37bd2';
 /**
- * Public Esploras, tried in order: when one fails the same sync moves on to the next (owner report, 2026-12-09:
- * Blockstream answered 429). NEXT_PUBLIC_ESPLORA_URL takes one URL or a comma-separated list.
+ * Esploras tried in order: when one fails the same sync moves on to the next. The default is the wallet's own domain:
+ * nginx passes /esplora/ to the Liquid Esplora (scripts/csp.mjs), so the browser talks only to this domain and the API
+ * (owner request, 2026-12-09: no Blockstream). NEXT_PUBLIC_ESPLORA_URL takes one URL or path, or a comma-separated list.
  */
-export const ESPLORAS = (process.env.NEXT_PUBLIC_ESPLORA_URL || 'https://blockstream.info/liquid/api,https://liquid.network/api')
+export const ESPLORAS = (process.env.NEXT_PUBLIC_ESPLORA_URL || '/esplora')
   .split(',').map((u) => u.trim()).filter(Boolean);
 
 const normalize = (words: string) => words.trim().toLowerCase().split(/\s+/).join(' ');
@@ -93,10 +94,17 @@ export function openWallet(lwk: typeof Lwk, input: string, esplora: string | str
   const signer = new lwk.Signer(mnemonic, net);
   const wollet = new lwk.Wollet(net, signer.wpkhSlip77Descriptor());
   const policy = net.policyAsset().toString();
-  // The default client scans one address at a time and takes about 20 s on a new wallet.
-  const pool = (typeof esplora === 'string' ? [esplora] : esplora)
-    .map((url) => ({ client: new lwk.EsploraClient(net, url, false, 5, false), g: gate(url) }));
-  if (!pool.length) throw new Error('Nenhum Esplora configurado');
+  const urls = typeof esplora === 'string' ? [esplora] : esplora;
+  if (!urls.length) throw new Error('Nenhum Esplora configurado');
+  /**
+   * Built at the first sync or broadcast, so opening a wallet needs no network address. A path such as /esplora is
+   * on the page's own domain; LWK needs the whole address. The default client scans one address at a time and takes
+   * about 20 s on a new wallet.
+   */
+  let clients: { client: Lwk.EsploraClient; g: ReturnType<typeof gate> }[] | undefined;
+  const esploras = () => (clients ??= urls
+    .map((u) => (u.startsWith('/') ? new URL(u, globalThis.location?.href).href : u))
+    .map((url) => ({ client: new lwk.EsploraClient(net, url, false, 5, false), g: gate(url) })));
   /** The Esplora that answered last: the next batch starts there. */
   let current = 0;
   /**
@@ -104,6 +112,7 @@ export function openWallet(lwk: typeof Lwk, input: string, esplora: string | str
    * costs no request. When all fail, the error carries the shortest pause any of them asked for.
    */
   async function onAny<T>(work: (client: Lwk.EsploraClient) => Promise<T>, timeoutMs: number): Promise<T> {
+    const pool = esploras();
     const errors: unknown[] = [];
     for (let i = 0; i < pool.length; i++) {
       const k = (current + i) % pool.length;

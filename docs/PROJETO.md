@@ -43,9 +43,9 @@ Situação em 4/12/2026: **código pronto e testado, ainda não implantado e nun
 | Operações da API documentadas | 75, em 66 caminhos |
 | Requisitos funcionais | 23 (RF-01 a RF-23) |
 | Decisões de arquitetura registradas | 26 (ADR-01 a ADR-26) |
-| Testes automatizados | 246 na API e 36 na carteira, todos passando (9/12/2026, na VPS) |
+| Testes automatizados | 247 na API e 42 na carteira, todos passando (9/12/2026, na VPS) |
 
-**Stack:** API em NestJS (Node 26, TypeScript) com PostgreSQL 17; carteira em Next.js 16 exportado como site estático, com a biblioteca LWK (Liquid Wallet Kit) da Blockstream; implantação com Docker e nginx; CI no GitHub Actions.
+**Stack:** API em NestJS (Node 26, TypeScript) com PostgreSQL 17; carteira em Next.js 16 exportado como site estático, com a biblioteca LWK (Liquid Wallet Kit); implantação com Docker e nginx; CI no GitHub Actions.
 
 **Repositório:** https://github.com/Oh-painhoDev/depix. Tudo está no `main` desde 4/12/2026 (pull request #1, com o CI passando).
 
@@ -62,7 +62,7 @@ flowchart LR
   O[Equipe interna] --> PN[Painel /painel]
   W -->|HTTPS| A[API]
   PN -->|HTTPS| A
-  W -->|saldo e transmissão| E[Rede Liquid via Esplora]
+  W -->|saldo e transmissão, pelo próprio domínio| E[Rede Liquid via Esplora<br/>liquid.network]
   A --> D[(PostgreSQL)]
   A -->|Pix da pessoa física, painel<br/>e comerciante com chave dele| X[DePix App]
   A -->|Pix do comerciante, chave dele| Y[Pix2DePix]
@@ -140,7 +140,7 @@ O acesso é por token de operador, com três papéis: suporte (consulta), operad
 | **PDV DePix** (`pdvdepix.app`) | Cobranças Pix do comerciante com a chave `at_` dele; o DePix vai para a carteira da loja cadastrada no painel deles | Implementado e testado contra uma PDV DePix falsa. Sem webhook, sem saques e sem sandbox (não existe na PDV DePix) |
 | **Pix2DePix** (`apiv2.pix2depix.com`) | Cobranças, split e saques do comerciante | Implementado e testado contra simulador. Verificador do sandbox real pronto (`npm run p2d:sandbox`); falta a chave |
 | **Rede Liquid** via **LWK** | Carteira: endereços, saldo, montagem e assinatura de transações | Implementado; assinatura conferida offline com transações reais da rede principal |
-| **Esplora** (Blockstream, público) | Saldo, histórico e transmissão; acompanhamento de confirmações | Implementado; sujeito a limite de uso (ver [seção 11](#11-revisão-problemas-conhecidos)) |
+| **Esplora** (`liquid.network`, público) | Saldo, histórico e transmissão; acompanhamento de confirmações. A carteira chega a ele pelo próprio domínio (`/esplora/`) | Implementado; sujeito a limite de uso, dividido por todos os visitantes porque as consultas saem do servidor (ver [seção 11](#11-revisão-problemas-conhecidos)) |
 | **DePix** (ativo `02f22f…5189`, 8 casas) | O dinheiro em si | Identificador conferido no registro público de ativos da Liquid |
 
 **Por que dois provedores Pix?** O DePix App permite informar, a cada depósito, o endereço da carteira do usuário, então serve à pessoa física sem custódia. O Pix2DePix entrega o DePix no endereço da conta do comerciante, por isso só é usado com a conta **do próprio comerciante**. Usar uma conta do operador para todos faria o sistema guardar dinheiro de terceiros. Pelo mesmo motivo, o comerciante que cobra pela DePix App usa a **chave dele**, nunca a do operador.
@@ -225,7 +225,7 @@ Nenhuma migração apaga dados de usuários.
 | `lib/wallet.ts` | Carteira LWK: endereços, saldo, sincronização com tempo limite e espera, montagem e assinatura |
 | `lib/vault.ts`, `lib/auth.ts` | Cofre das 12 palavras e chave de login |
 | `lib/api.ts`, `lib/money.ts` | Chamadas à API e valores sem ponto flutuante |
-| `scripts/csp.mjs` | Gera a política de segurança de conteúdo do nginx |
+| `scripts/csp.mjs` | Gera a política de segurança de conteúdo e o repasse `/esplora/` do nginx |
 
 ### 5.5 Testes
 
@@ -244,7 +244,7 @@ Nenhuma migração apaga dados de usuários.
 | `apps/api/test/merchant.test.ts` | Os 23 cenários do Pix2DePix |
 | `apps/api/test/ratelimit.test.ts`, `esplora.test.ts` | Avisos fora do limite por IP; Esplora com 429, tempo limite e espera crescente |
 | `apps/api/test/fake-*.ts`, `liquid.ts` | Simuladores usados nos testes e na demo local (`apps/api/demo/main.ts`) |
-| `apps/web/test/*.test.ts` | Cofre, login, valores, assinatura de transações, sincronização com 429 e endereço fixo do comerciante |
+| `apps/web/test/*.test.ts` | Cofre, login, valores, assinatura de transações, sincronização com 429, Esplora no próprio domínio, `nginx.conf` gerado e endereço fixo do comerciante |
 
 ---
 
@@ -290,6 +290,7 @@ Todas as etapas ocorreram entre 2 e 4/12/2026.
 | 16 | **Comerciante PDV DePix** (9/12) | Conexão da chave `at_` de cada comerciante, matrícula da loja e cobranças Pix com status consultado na PDV DePix (migração 010) |
 | 17 | **Produção sem a chave da DePix App** (9/12) | A API sobe sem `DEPIX_API_KEY` e `WEBHOOK_SECRET`: depósito e saque Pix da pessoa física desligados (503 e escondidos na carteira), o resto funciona. Trabalho passa a rodar na VPS (testes em containers isolados) |
 | 18 | **Dois Esploras na carteira** (9/12) | O Esplora público da Blockstream respondeu 429 sem CORS em produção. A carteira passa a usar também o da `liquid.network`: se um falha, a mesma sincronização segue no outro, e o que falhou fica em pausa |
+| 19 | **Sem Blockstream, Esplora pelo próprio domínio** (9/12) | A pedido do responsável, a carteira consulta `carteira.painhodev.app/esplora/` e o servidor repassa à `liquid.network`, com cache e limite por visitante; o navegador só fala com o domínio da carteira e a API. A API também passa a usar a `liquid.network` |
 
 Cada etapa também está registrada no histórico de [DOCUMENTACAO.md](DOCUMENTACAO.md#22-histórico-de-alterações).
 
@@ -316,7 +317,7 @@ A lista completa, com alternativas e riscos aceitos, está na [seção 19 da ref
 
 ## 9. Qualidade: testes e verificações
 
-**Automatizados (última execução em 9/12/2026):** 246 testes na API, em 15 arquivos, e 36 na carteira, todos passando. A suíte da API rodou na VPS, em container com PostgreSQL 17 descartável e isolado da produção. Nenhuma vulnerabilidade conhecida nas dependências (último `npm audit` em 4/12/2026); os dois builds compilam.
+**Automatizados (última execução em 9/12/2026):** 247 testes na API, em 15 arquivos, e 42 na carteira, todos passando. A suíte da API rodou na VPS, em container com PostgreSQL 17 descartável e isolado da produção. Nenhuma vulnerabilidade conhecida nas dependências (último `npm audit` em 4/12/2026); os dois builds compilam.
 
 **Como os testes funcionam sem rede:** as transações Liquid são montadas e assinadas offline a partir de transações inventadas; um servidor Esplora local responde com um cabeçalho de bloco real; DePix App e Pix2DePix são imitados por simuladores que seguem a documentação deles. Os simuladores existem só nos testes.
 
@@ -381,8 +382,9 @@ Encontrados em 9/12/2026, na conversão pela BrSwap (ainda não conferidos com a
 | 13 | A especificação da PDV DePix não diz como o webhook é assinado nem o que o campo `depositAddress` faz | Aberto: pedir à PDV DePix. Até lá, status por consulta e DePix para a carteira da loja cadastrada no painel deles |
 | 14 | A PDV DePix não tem sandbox: o primeiro teste da área do comerciante já é uma cobrança real | Aberto: testar com valor mínimo |
 | 15 | Sem a chave `sk_live_` da DePix App, a pessoa física não deposita nem saca por Pix em produção | Aberto: quando houver a chave, basta colocá-la com o Webhook Secret no `.env` e reiniciar a API |
+| 16 | Em produção, o Esplora da Blockstream respondia 429 sem CORS e a carteira não sincronizava | Corrigido: sem Blockstream; a carteira consulta `/esplora/` no próprio domínio e o servidor repassa à `liquid.network`. Como todos saem pelo IP do servidor, o limite de uso da `liquid.network` é dividido; um Esplora próprio resolve de vez |
 
-Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira; saldo do operador visível na rede; dependência de bibliotecas em versão 0.x; os servidores Esplora (Blockstream e `liquid.network`) veem os endereços dos usuários.
+Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira; saldo do operador visível na rede; dependência de bibliotecas em versão 0.x; o Esplora (`liquid.network`) vê os endereços consultados, mas não o IP de quem usa, porque as consultas saem do servidor.
 
 ---
 
@@ -408,7 +410,7 @@ Riscos aceitos, já registrados: painel sem MFA e no mesmo domínio da carteira;
 | Servidor Esplora próprio (recomendado) | Estabilidade e privacidade |
 
 **Ordem recomendada:**
-1. Subir um Esplora próprio e apontar `ESPLORA_URL` e `NEXT_PUBLIC_ESPLORA_URL` para ele.
+1. Subir um Esplora próprio e apontar `ESPLORA_UPSTREAM` (carteira) e `ESPLORA_URL` (API) para ele.
 2. Rodar o verificador com a chave de sandbox do Pix2DePix e a carteira com uma chave `sk_test_` da DePix App.
 3. Implantar na VPS.
 4. Fazer um depósito, uma cobrança e um saque reais de valor mínimo.

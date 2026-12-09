@@ -61,7 +61,7 @@ As chaves ficam só no dispositivo do usuário. O servidor nunca guarda saldo ne
 | PSET | Transação parcialmente assinada, trocada entre carteira e API |
 | Seed / 12 palavras | Segredo que gera todas as chaves da carteira |
 | Operador | A empresa que roda o sistema; tem uma carteira própria só para pagar taxas da rede |
-| Esplora | Serviço que consulta a blockchain (padrão: blockstream.info) |
+| Esplora | Serviço que consulta a blockchain (padrão: `liquid.network`; a carteira chega a ele pelo próprio domínio, em `/esplora/`) |
 
 ## 3. Decisões e pendências
 
@@ -195,7 +195,8 @@ flowchart LR
   U[Pessoa física] --> W[Carteira PWA<br/>Next.js estático + LWK]
   O[Suporte / Operação / Auditoria] --> W
   W -->|HTTPS JSON| A[API NestJS]
-  W -->|saldo, histórico, transmissão| E[Esplora Liquid]
+  W -->|saldo, histórico, transmissão| N[nginx da carteira<br/>/esplora/]
+  N --> E[Esplora Liquid<br/>liquid.network]
   A -->|moedas do operador, transmissão| E
   A --> D[(PostgreSQL)]
   A -->|Pix da pessoa física| X[DePix App]
@@ -257,7 +258,7 @@ flowchart LR
 | `lib/auth.ts` | Chave de login derivada da seed |
 | `lib/api.ts` | Chamadas à API |
 | `lib/money.ts` | Conversões sem ponto flutuante |
-| `scripts/csp.mjs` | Gera `nginx.conf` com a CSP por hash (aceita `http` só para `localhost`, usado pela demo) |
+| `scripts/csp.mjs` | Gera `nginx.conf`: CSP por hash (aceita `http` só para `localhost`, usado pela demo) e o repasse de `/esplora/` ao `ESPLORA_UPSTREAM` |
 
 ## 7. Fluxos
 
@@ -751,11 +752,12 @@ O mesmo serviço paga a taxa da rede dos **saques do comerciante** (Pix2DePix) e
 | Senha esquecida | Só com as 12 palavras; o app avisa antes de apagar |
 | Endereços | Confidenciais (`lq1…`), descriptor `wpkh` + SLIP-77 |
 | Conversão | Tela Converter: DePiX ou USDt Liquid para USDT em Polygon, Ethereum ou BNB Chain, pela BrSwap. A carteira envia exatamente o valor do `deposit_address` com o mesmo fluxo de revisão e assinatura do envio comum; o estado é consultado a cada 15 s |
-| Sincronização | Esplora a cada 2 min, 5 consultas em paralelo, 60 s no máximo; lista Pix a cada 30 s. Se falhar, nova tentativa em 10 s, 20 s, 40 s, 80 s (±20%, nunca antes do `Retry-After`); após 5 falhas seguidas para e mostra "Tentar de novo". Um 429 ou 503 pausa todos os pedidos àquele Esplora até o fim do `Retry-After`; um erro de rede (como o 429 sem CORS da Blockstream, que o navegador não deixa ler) pausa por 30 s. Com mais de um Esplora, a mesma sincronização passa ao próximo na hora e a seguinte começa pelo que respondeu por último |
+| Sincronização | Esplora a cada 2 min, 5 consultas em paralelo, 60 s no máximo; lista Pix a cada 30 s. Se falhar, nova tentativa em 10 s, 20 s, 40 s, 80 s (±20%, nunca antes do `Retry-After`); após 5 falhas seguidas para e mostra "Tentar de novo". Um 429 ou 503 pausa todos os pedidos àquele Esplora até o fim do `Retry-After`; um erro de rede (como um 429 sem CORS, que o navegador não deixa ler) pausa por 30 s. Com mais de um Esplora, a mesma sincronização passa ao próximo na hora e a seguinte começa pelo que respondeu por último |
+| Esplora | A carteira consulta o próprio domínio (`/esplora/`) e o nginx da imagem repassa ao `ESPLORA_UPSTREAM` (padrão `https://liquid.network/api`), sem cookies nem o IP de quem visita. Transações (`/tx/<txid>/raw` e `/hex`) e cabeçalhos de bloco não mudam e ficam 7 dias em cache (até 100 MB); o resto vai sempre ao Esplora. Limite de 20 pedidos por segundo por visitante (pelo `CF-Connecting-IP`), com rajada de 200; acima disso, 429. O endereço é resolvido na primeira sincronização: abrir a carteira não precisa de rede |
 | Endereço do comerciante | Índice 0 da carteira, sempre o mesmo; mostrado com Copiar na conta e no guia para cadastrar como endereço padrão no Pix2DePix |
 | Pagamento de saque | Guardado em `localStorage` `depix-paid:<id>`; "Transmitir de novo" reenvia a mesma transação |
 | Valores | Inteiros (`bigint`), nunca ponto flutuante |
-| CSP | Só scripts próprios por hash, `wasm-unsafe-eval`, conexões só à API e ao Esplora, `frame-ancestors 'none'`, `form-action 'none'` |
+| CSP | Só scripts próprios por hash, `wasm-unsafe-eval`, conexões só ao próprio domínio (inclusive `/esplora/`) e à API, `frame-ancestors 'none'`, `form-action 'none'` |
 | Painel | `/painel/`, token de operador só em memória; botão desativado até a página carregar |
 | Instalação | Manifesto PWA; sem service worker |
 
@@ -771,7 +773,7 @@ O mesmo serviço paga a taxa da rede dos **saques do comerciante** (Pix2DePix) e
 | **R** Operador nega ação | Auditoria somente inserção | Superusuário do banco pode desativar o gatilho |
 | **I** Vazamento do banco | Campos cifrados; tokens só em hash | Valores e endereços legíveis |
 | **I** XSS lê a seed | CSP restritiva, sem script de terceiros | Painel e carteira compartilham origem |
-| **I** Esplora associa endereços ao IP | | Usar Esplora próprio (`ESPLORA_URL`, `NEXT_PUBLIC_ESPLORA_URL`) |
+| **I** Esplora associa endereços ao IP | A carteira consulta pelo próprio domínio: o Esplora vê o IP do servidor, não o de quem usa | O servidor e o Esplora ainda veem quais endereços são consultados; um Esplora próprio (`ESPLORA_UPSTREAM`, `ESPLORA_URL`) resolve |
 | **E** Usuário tenta desviar L-BTC do operador | Conferência antes de assinar, custo máximo, orçamento diário | Perda limitada à taxa máxima por saque |
 | **I** Seed do operador vaza | Variável de ambiente; saldo pequeno | Perde-se o L-BTC guardado nela |
 | **D** Abuso | Limites por IP (fora os webhooks, que exigem assinatura válida), conta e CPF | Sem WAF; webhooks com assinatura inválida ainda chegam a verificar o HMAC |
@@ -805,7 +807,7 @@ Parar a API, preservar logs e banco, trocar segredos e acionar jurídico e encar
 | `WEB_ORIGIN` | Sim | | `https://` da carteira (CORS) |
 | `OPERATOR_MNEMONIC` | Sim | | 12 palavras só para pagar taxas da rede |
 | `DEPIX_API_URL` | Não | `https://api.depixapp.com` | |
-| `ESPLORA_URL` | Não | `https://blockstream.info/liquid/api` | Usado pela API (operador e monitoramento). Pode ser interno (`http://esplora:…`) |
+| `ESPLORA_URL` | Não | `https://liquid.network/api` | Usado pela API (operador e monitoramento). Pode ser interno (`http://esplora:…`) |
 | `P2D_API_URL` | Não | `https://apiv2.pix2depix.com` | Só HTTPS. Substitui `PIX2DEPIX_API_URL` |
 | `P2D_TIMEOUT_MS` | Não | 12000 | Tempo limite por chamada ao Pix2DePix |
 | `P2D_RATE_LIMIT_PER_MINUTE` | Não | 100 | Chamadas por minuto por chave de comerciante |
@@ -829,7 +831,8 @@ A missão sugeria `P2D_API_KEY`, `P2D_WEBHOOK_SECRET` e `P2D_ENVIRONMENT`. Elas 
 | Variável | Obrigatória | Uso |
 |---|---|---|
 | `NEXT_PUBLIC_API_URL` | Sim, `https://` | Endereço da API; entra na CSP |
-| `NEXT_PUBLIC_ESPLORA_URL` | Não | Esplora que o navegador consulta, ou lista separada por vírgulas tentada em ordem; padrão `https://blockstream.info/liquid/api,https://liquid.network/api`. Entra no código e na CSP no build: trocar exige novo build. Precisa ser público e HTTPS, ao contrário do `ESPLORA_URL` da API. Se for próprio, exponha o cabeçalho `Retry-After` por CORS (`Access-Control-Expose-Headers`) |
+| `NEXT_PUBLIC_ESPLORA_URL` | Não | Esplora que o navegador consulta: caminho no próprio domínio ou URL, ou lista separada por vírgulas tentada em ordem; padrão `/esplora` (o repasse do nginx da carteira). Entra no código e na CSP no build: trocar exige novo build. Um Esplora em outro domínio precisa ser público, HTTPS e expor o cabeçalho `Retry-After` por CORS (`Access-Control-Expose-Headers`) |
+| `ESPLORA_UPSTREAM` | Não, `https://` | Para onde o nginx da carteira repassa `/esplora/`; padrão `https://liquid.network/api`. Entra no `nginx.conf` no build. O nome é resolvido pelo DNS do Docker (`127.0.0.11`), que só existe na rede do compose |
 
 Gerar uma chave:
 
@@ -859,7 +862,7 @@ docker compose exec api node apps/api/dist/create-operator.js Maria operator
 
 A imagem da API aplica as migrações ao iniciar. A da carteira gera o site e a CSP no build, servidos por nginx.
 
-**CI** (`.github/workflows/ci.yml`): `npm ci`, `npm audit --audit-level=high`, testes com PostgreSQL 17 e build; um segundo job monta as duas imagens Docker com `NEXT_PUBLIC_ESPLORA_URL` de exemplo e confere que ele entrou na CSP.
+**CI** (`.github/workflows/ci.yml`): `npm ci`, `npm audit --audit-level=high`, testes com PostgreSQL 17 e build; um segundo job monta as duas imagens Docker com `NEXT_PUBLIC_ESPLORA_URL` de exemplo e confere que ele entrou na CSP. O build da imagem da carteira roda `nginx -t`: uma configuração inválida não vira imagem.
 
 ## 17. Operação
 
@@ -877,7 +880,8 @@ A imagem da API aplica as migrações ao iniciar. A da carteira gera o site e a 
 | `/health` falha | Verificar PostgreSQL e `DATABASE_URL` |
 | Operações paradas | Painel → Conciliar; ver `reconciler` no log. `depixapp 429` indica o limite de 30 por minuto |
 | `sponsor unavailable` | Sem moeda livre (abastecer), orçamento diário atingido ou Esplora fora do ar. `esplora paused for N s` indica 429/503: o portão espera sozinho; se for frequente, use Esplora próprio |
-| Carteira mostra "Não foi possível consultar a rede Liquid" com "Tentar de novo" | O Esplora do navegador falhou 5 vezes seguidas (normalmente 429 no público). O botão tenta de novo; a solução é `NEXT_PUBLIC_ESPLORA_URL` próprio |
+| Carteira mostra "Não foi possível consultar a rede Liquid" com "Tentar de novo" | A carteira não conseguiu consultar `/esplora/` 5 vezes seguidas: 429 do limite por visitante do nginx ou do Esplora de cima, ou 502/504 com ele fora do ar. O botão tenta de novo; se for frequente, aponte `ESPLORA_UPSTREAM` para um Esplora próprio |
+| `/esplora/` responde 502 ou 504 | O nginx da carteira não alcançou o `ESPLORA_UPSTREAM`. No servidor: `curl https://liquid.network/api/blocks/tip/hash` e `docker compose logs web` |
 | `refused to co-sign` | Transação não conferia; nada foi assinado. Repetido na mesma conta, avaliar bloqueio |
 | `broadcast of … failed` | A transação está guardada; o usuário pode transmitir de novo |
 | `depixapp 401` ou `403` | Chave revogada, expirada ou sem escopo: gerar nova e reiniciar |
@@ -917,7 +921,7 @@ $env:TEST_DATABASE_URL = 'postgres://USUARIO:SENHA@127.0.0.1:5432/depix_test'; n
 
 | Arquivo | Execuções | Cobre |
 |---|---|---|
-| `apps/api/test/domain.test.ts` | 34 | CPF/CNPJ, chave Pix, endereço, cifragem, situações, configuração (inclusive `sk_test_`) |
+| `apps/api/test/domain.test.ts` | 35 | CPF/CNPJ, chave Pix, endereço, cifragem, situações, configuração (inclusive `sk_test_` e o Esplora padrão) |
 | `apps/api/test/brswap.test.ts` | 9 | Cliente da BrSwap (cotação, ordem, estado, erros, contrato) e assinatura do webhook (janela de 5 min) |
 | `apps/api/test/brswap-routes.test.ts` | 5 | Rotas da conversão com Postgres embutido (PGlite) e BrSwap falsa: sessão, isolamento entre contas, recusa de destino, webhook assinado e não assinado |
 | `apps/api/test/pdvdepix.test.ts` | 5 | Cliente da PDV DePix: chave Bearer, `Idempotency-Key`, matrícula, transação, erros e resposta fora do contrato |
@@ -934,9 +938,10 @@ $env:TEST_DATABASE_URL = 'postgres://USUARIO:SENHA@127.0.0.1:5432/depix_test'; n
 | `apps/api/test/esplora.test.ts` | 5 | 429 pausa pelo `Retry-After` sem nova requisição, tempo limite, scan da LWK para no primeiro 429, espera crescente, carteira do operador usa o `ESPLORA_URL` |
 | `apps/web/test/lib.test.ts` | 8 | Cofre, chave de login, valores, restauração, taxa estimada do DePix App |
 | `apps/web/test/wallet.test.ts` | 13 | Montagem e assinatura de saque, taxa explícita, troco do operador, endereço não confidencial, endereço fixo do comerciante |
-| `apps/web/test/sync.test.ts` | 9 | Sincronização contra Esplora em 429: erro tratado com `Retry-After`, poucas requisições, nada durante a pausa; espera entre tentativas; com dois Esploras, o ilegível é deixado na mesma sincronização e fica em pausa, e com todos recusando vale a menor pausa |
+| `apps/web/test/sync.test.ts` | 11 | Sincronização contra Esplora em 429: erro tratado com `Retry-After`, poucas requisições, nada durante a pausa; espera entre tentativas; com dois Esploras, o ilegível é deixado na mesma sincronização e fica em pausa, e com todos recusando vale a menor pausa; o padrão é `/esplora`, consultado no próprio domínio da página |
+| `apps/web/test/csp.test.ts` | 4 | `nginx.conf` gerado: CSP só com o próprio domínio e a API, sem Blockstream; `/esplora/` repassado à `liquid.network`; `ESPLORA_UPSTREAM` só HTTPS; Esplora de outro domínio entra na CSP |
 
-Contagens da última rodada (9/12/2026): **246 na API e 36 na carteira, todos passando** (rodados na VPS, em containers isolados da produção). `npm audit` sem vulnerabilidades (última verificação em 4/12/2026).
+Contagens da última rodada (9/12/2026): **247 na API e 42 na carteira, todos passando** (rodados na VPS, em containers isolados da produção). `npm audit` sem vulnerabilidades (última verificação em 4/12/2026).
 
 **Demo local** (`npm run demo`, [README](../README.md#demo-local)): API e carteira reais com os simuladores dos testes (inclusive o da DePix App, `test/fake-depixapp.ts`) e PGlite, sem chave nem rede. Conferido na tela em 4/12/2026: aba Conta DePix App e suporte (chave mascarada, verificação, ticket aberto e listado) e comerciante DePix App no sandbox (conexão com `sk_test_good`, cobrança Pix de R$ 49,90 simulada até Concluído, cobrança mensal com multa de 2% e juros de 1% e link `/c/prd_…`). Conferido em clone limpo (`npm ci` + `npm run demo`). Com `DEMO_ESPLORA_429=30`, a carteira saiu de "Sincronizando…", mostrou o erro com a próxima tentativa respeitando o `Retry-After`, parou após o limite com "Tentar de novo" e fez 20 requisições ao todo (4 rodadas de 5 em paralelo), sem laço.
 
@@ -1004,6 +1009,7 @@ Com `DEMO_DEPIX_API_KEY=sk_test_...`, a demo troca o simulador da DePix App pelo
 | 24 | Comerciante via DePix App com a chave dele, como no Pix2DePix (ADR-13); só os checkouts criados aqui são espelhados; produtos e cobranças ficam no DePix App | Espelhar tudo; usar a chave do operador | Vendas por link de produto aparecem só nas estatísticas do produto |
 | 25 | Deduplicação do webhook gravada só após processar | Gravar ao receber | Duas entregas simultâneas podem consultar duas vezes; a consulta é idempotente |
 | 26 | Corpo JSON limitado a 100 kB, com exceção só para a rota de anexo | Limite global maior | Nenhum |
+| 27 | A carteira consulta o Esplora pelo próprio domínio (`/esplora/`, repasse no nginx dela para a `liquid.network`), sem Blockstream (pedido do responsável, 9/12/2026) | Navegador direto no Esplora público; vários Esploras públicos em sequência | Todos os visitantes saem pelo IP do servidor e dividem o limite do Esplora de cima; cache de transações e blocos e limite por visitante seguram isso, e um Esplora próprio resolve |
 
 ## 20. Conformidade
 
@@ -1045,6 +1051,7 @@ Mais recente primeiro.
 
 | Data | Alteração |
 |---|---|
+| 9/12/2026 | Sem Blockstream (pedido do responsável): a carteira consulta o Esplora pelo próprio domínio, em `/esplora/`, e o nginx da imagem repassa à `liquid.network` (`ESPLORA_UPSTREAM`), sem cookies nem o IP de quem visita, com cache de 7 dias para transações e cabeçalhos de bloco e limite de 20 pedidos por segundo por visitante (rajada de 200). A CSP libera só o próprio domínio e a API. O Esplora é resolvido na primeira sincronização (abrir a carteira não precisa de rede). `ESPLORA_URL` da API passa a `https://liquid.network/api`. O build da carteira roda `nginx -t` (ADR-27). Testes: 4 em `csp.test.ts` (novo), 2 em `sync.test.ts`, 1 em `domain.test.ts`; 247 na API e 42 na carteira, rodados na VPS, e o repasse conferido num container de teste (CSP, consulta, cache, envio e limite) |
 | 9/12/2026 | Carteira com dois Esploras (Blockstream e `liquid.network`): em produção o Esplora da Blockstream respondeu 429 sem cabeçalho CORS, que o navegador mostra como erro de rede. Agora um erro de rede também pausa aquele Esplora, e a mesma sincronização (ou envio) passa na hora para o próximo; quando todos recusam, a carteira espera a menor pausa pedida. `NEXT_PUBLIC_ESPLORA_URL` aceita uma lista separada por vírgulas (padrão: os dois) e a CSP libera todos. 3 testes novos em `sync.test.ts` |
 | 9/12/2026 | API pode rodar sem a chave da DePix App (pedido do responsável, que não tem a chave `sk_live_`): `DEPIX_API_KEY` e `WEBHOOK_SECRET` opcionais (vazias contam como ausentes; chave sem segredo é recusada). Sem a chave, `/v1/config` informa `pix: false`, depósito e saque da pessoa física respondem 503 `pix_unavailable` sem gravar nada, o webhook da DePix App (mesmo com `WEBHOOK_SECRET` e assinatura válida) e todas as rotas do painel DePix App respondem 503 `not_configured`, o reconciliador pula as operações Pix e a carteira esconde Depositar e Sacar. `docker-compose.yml` não exige mais as duas variáveis. Suíte da API: 246 testes, rodada na VPS |
 | 9/12/2026 | Área do comerciante pela PDV DePix (`pdvdepix.ts`, `pdv-merchant.ts`, migração 010, tela `merchant-pdv.tsx`): o comerciante conecta a própria chave `at_` (cifrada), faz a matrícula da loja e cria cobranças Pix; o status vem de `GET /transactions/{id}`. Sem webhook (a PDV DePix não documenta a assinatura), sem saques e sem sandbox (a PDV DePix não tem). `PDV_API_URL` opcional. Suíte da API: 238 testes |

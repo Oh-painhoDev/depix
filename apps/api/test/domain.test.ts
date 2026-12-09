@@ -62,6 +62,9 @@ describe('config', () => {
     expect(loadConfig({ ...env, DEPIX_API_KEY: '', WEBHOOK_SECRET: '' })).toMatchObject({ depixEnabled: false }));
   test('a DePix App key without its webhook secret is refused', () => expect(() => loadConfig({ ...env, WEBHOOK_SECRET: undefined })).toThrow('WEBHOOK_SECRET'));
   test('a key turns Pix on', () => expect(loadConfig(env)).toMatchObject({ depixEnabled: true }));
+  // Owner request (2026-12-09): nothing goes to Blockstream any more.
+  test('the default Esplora is liquid.network', () =>
+    expect(loadConfig({ ...env, ESPLORA_URL: undefined })).toMatchObject({ esploraUrl: 'https://liquid.network/api' }));
   test('refuses a plain http site', () => expect(() => loadConfig({ ...env, WEB_ORIGIN: 'http://carteira.example' })).toThrow('WEB_ORIGIN'));
   test('refuses an invalid operator mnemonic', () => expect(() => loadConfig({ ...env, OPERATOR_MNEMONIC: 'a b c' })).toThrow('OPERATOR_MNEMONIC'));
   test('refuses a short key', () => expect(() => loadConfig({ ...env, DATA_KEY: 'a' })).toThrow());

@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as lwk from 'lwk_node';
-import { newMnemonic, openWallet, nextSyncDelay, SyncError, SYNC_MAX_ATTEMPTS } from '../lib/wallet';
+import { ESPLORAS, newMnemonic, openWallet, nextSyncDelay, SyncError, SYNC_MAX_ATTEMPTS } from '../lib/wallet';
 
 const L = lwk as any;
 // An Esplora that refuses everything with 429, as the public one does under load.
@@ -15,7 +15,7 @@ beforeAll(async () => {
 });
 afterAll(() => { esplora.close(); });
 
-// Owner report (2026-12-09): Blockstream answered 429 without CORS headers, so the browser saw only a network error.
+// Owner report (2026-12-09): the public Esplora answered 429 without CORS headers, so the browser saw only a network error.
 // In Node the same thing is a connection dropped before any answer. The second Esplora answers like an empty chain.
 const tip = JSON.parse(readFileSync(new URL('./fixtures/liquid-tip.json', import.meta.url), 'utf8'));
 const listen = async (handler: Parameters<typeof createServer>[1]) => {
@@ -23,17 +23,16 @@ const listen = async (handler: Parameters<typeof createServer>[1]) => {
   await new Promise((ok) => server.once('listening', ok));
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 };
+/** What an empty chain answers at an Esplora path. */
+const chain = (u: string) =>
+  u === '/blocks/tip/height' ? String(tip.height) : u === '/blocks/tip/hash' || u.startsWith('/block-height/') ? tip.hash : u.endsWith('/header') ? tip.header : '[]';
 const counted = () => { const c = { hits: 0 }; return c; };
 const opaque = counted(), healthy = counted(), slow = counted(), opaque2 = counted();
 let servers: Server[] = [], opaqueUrl = '', healthyUrl = '', slowUrl = '', opaque2Url = '';
 beforeAll(async () => {
   const drop = (c: { hits: number }) => (q: any) => { c.hits++; q.socket.destroy(); };
   const a = await listen(drop(opaque));
-  const b = await listen((q, r) => {
-    healthy.hits++;
-    const u = q.url!;
-    r.end(u === '/blocks/tip/height' ? String(tip.height) : u === '/blocks/tip/hash' || u.startsWith('/block-height/') ? tip.hash : u.endsWith('/header') ? tip.header : '[]');
-  });
+  const b = await listen((q, r) => { healthy.hits++; r.end(chain(q.url!)); });
   const c = await listen((_q, r) => { slow.hits++; r.writeHead(429, { 'retry-after': '5' }).end('slow down'); });
   const d = await listen(drop(opaque2));
   servers = [a.server, b.server, c.server, d.server];
@@ -63,6 +62,20 @@ describe('sync with more than one Esplora', () => {
     expect(slow.hits).toBeGreaterThan(0);
     expect(error.retryAfterMs).toBeGreaterThan(0);
     expect(error.retryAfterMs).toBeLessThanOrEqual(5_000);
+  }, 20_000);
+});
+
+// Owner request (2026-12-09): no Blockstream, and the browser talks only to the wallet's own domain and the API.
+describe("the Esplora on the wallet's own domain", () => {
+  test('by default the wallet asks its own /esplora, not a third party', () => expect(ESPLORAS).toEqual(['/esplora']));
+
+  test("a path such as /esplora is read on the page's own domain", async () => {
+    const seen: string[] = [];
+    const own = await listen((q, r) => { seen.push(q.url!); r.end(chain(q.url!.replace(/^\/esplora/, ''))); });
+    vi.stubGlobal('location', new URL(`${own.url}/carteira`));
+    try { await openWallet(L, newMnemonic(L), '/esplora').sync(); } finally { vi.unstubAllGlobals(); own.server.close(); }
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.filter((u) => !u.startsWith('/esplora/'))).toEqual([]);
   }, 20_000);
 });
 

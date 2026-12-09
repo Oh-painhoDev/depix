@@ -18,7 +18,8 @@ const schema = z.object({
   WEB_ORIGIN: z.url({ protocol: /^https$/ }),
   // Signs the operator's L-BTC that pays withdrawal network fees (ADR-10). Keep only what that needs in it.
   OPERATOR_MNEMONIC: z.string().refine(isMnemonic),
-  ESPLORA_URL: z.url().default('https://blockstream.info/liquid/api'),
+  // Owner request (2026-12-09): nothing goes to Blockstream.
+  ESPLORA_URL: z.url().default('https://liquid.network/api'),
   P2D_API_URL: z.url({ protocol: /^https$/ }).default('https://apiv2.pix2depix.com'),
   P2D_TIMEOUT_MS: int(12_000),
   /** Calls per minute per merchant key, kept under the provider's own limit. */
