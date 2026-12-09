@@ -97,6 +97,26 @@ paths:
     get:
       parameters: [{ $ref: "#/components/parameters/Id" }]
       responses: { "200": { description: "Conversão; o estado é atualizado na BrSwap quando ela responde" }, "404": { $ref: "#/components/responses/Problem" } }
+  /v1/merchant/pdvdepix:
+    get: { responses: { "200": { description: "{ connected, keyPrefix, connectedAt }" } } }
+  /v1/merchant/pdvdepix/credentials:
+    post:
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [apiKey], properties: { apiKey: { type: string, pattern: "^at_[0-9A-Za-z]+_[0-9A-Za-z_-]+$" } } } } } }
+      responses: { "201": { description: "Chave conferida na PDV DePix e guardada cifrada; traz a matrícula" }, "422": { $ref: "#/components/responses/Problem" } }
+    delete: { responses: { "204": { description: "Chave e histórico desta tela apagados" } } }
+  /v1/merchant/pdvdepix/enrollment:
+    get: { responses: { "200": { description: "Matrícula da loja na PDV DePix" }, "409": { $ref: "#/components/responses/Problem" } } }
+    post: { responses: { "200": { description: "Cobrança Pix da matrícula (pixCopyPaste), a pagar pela conta do lojista" }, "409": { $ref: "#/components/responses/Problem" } } }
+  /v1/merchant/pdvdepix/deposits:
+    get: { responses: { "200": { description: "Até 100 cobranças, mais recentes primeiro; até 5 abertas são atualizadas na PDV DePix" } } }
+    post:
+      parameters: [{ name: Idempotency-Key, in: header, required: true, schema: { type: string, format: uuid } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [amountCents], properties: { amountCents: { type: integer, minimum: 100, maximum: 10000000 }, payerTaxId: { type: string }, description: { type: string, maxLength: 200 } } } } } }
+      responses: { "201": { description: "Cobrança criada, com qrCode (Pix copia e cola)" }, "409": { $ref: "#/components/responses/Problem" }, "422": { $ref: "#/components/responses/Problem" }, "503": { $ref: "#/components/responses/Problem" } }
+  /v1/merchant/pdvdepix/deposits/{id}:
+    get:
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses: { "200": { description: "Cobrança; o status é atualizado na PDV DePix. PROCESSING = Pix pago" }, "404": { $ref: "#/components/responses/Problem" } }
   /v1/webhooks/brswap:
     post:
       security: [{ brswapSignature: [] }]

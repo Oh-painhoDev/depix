@@ -7,6 +7,7 @@ import { open, seal, type Box } from '../lib/vault';
 import { newMnemonic, nextSyncDelay, openWallet, SyncError, type Wallet } from '../lib/wallet';
 import { MerchantArea } from '../components/merchant';
 import { MerchantDepixArea } from '../components/merchant-depix';
+import { MerchantPdvArea } from '../components/merchant-pdv';
 import { Copyable, field, Send, text, type Api } from '../components/ui';
 import { Converter } from '../components/converter';
 
@@ -228,15 +229,17 @@ function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
 
 /** Two ways to sell: Pix2DePix or the DePix App, each with the merchant's own account and key. */
 function MerchantHub({ wallet, api, onBack }: { wallet: Wallet; api: Api; onBack: () => void }) {
-  const [provider, setProvider] = useState<'p2d' | 'depix'>();
+  const [provider, setProvider] = useState<'p2d' | 'depix' | 'pdv'>();
   if (provider === 'p2d') return <MerchantArea wallet={wallet} api={api} onBack={() => setProvider(undefined)} />;
   if (provider === 'depix') return <MerchantDepixArea wallet={wallet} api={api} onBack={() => setProvider(undefined)} />;
+  if (provider === 'pdv') return <MerchantPdvArea wallet={wallet} api={api} onBack={() => setProvider(undefined)} />;
   return (
     <section>
       <h1>Área do comerciante</h1>
-      <p>Escolha por onde vender. Nos dois casos você usa a sua própria conta e chave, e o dinheiro não passa por este sistema.</p>
+      <p>Escolha por onde vender. Em todos os casos você usa a sua própria conta e chave, e o dinheiro não passa por este sistema.</p>
       <button style={{ width: '100%' }} onClick={() => setProvider('depix')}>DePix App: links de pagamento, produtos e cobranças recorrentes (Pix ou DePix)</button>
       <button style={{ width: '100%', marginTop: '.5rem' }} onClick={() => setProvider('p2d')}>Pix2DePix: cobranças Pix com split e saques</button>
+      <button style={{ width: '100%', marginTop: '.5rem' }} onClick={() => setProvider('pdv')}>PDV DePix: cobranças Pix (somente produção)</button>
       <button className="alt" style={{ marginTop: '.5rem' }} onClick={onBack}>Voltar</button>
     </section>
   );
