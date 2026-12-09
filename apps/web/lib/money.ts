@@ -6,6 +6,14 @@ function parse(text: string, decimals: number): bigint | null {
   return m ? BigInt(m[1].replace(/\./g, '') + (m[2] ?? '').padEnd(decimals, '0')) : null;
 }
 export const parseSats = (text: string) => parse(text, 8);
+
+/** Exact conversion of a plain decimal with a dot ("50.00", as BrSwap sends it) into base units. */
+export function toBaseUnits(text: string, decimals = 8): bigint {
+  const m = new RegExp(`^(\\d{1,12})(?:\\.(\\d{1,${decimals}}))?$`).exec(text);
+  const v = m ? BigInt(m[1] + (m[2] ?? '').padEnd(decimals, '0')) : 0n;
+  if (v <= 0n) throw new Error('Valor inválido');
+  return v;
+}
 export function parseCents(text: string): number | null {
   const v = parse(text, 2);
   return v === null ? null : Number(v);
