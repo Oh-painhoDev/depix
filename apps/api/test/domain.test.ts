@@ -59,4 +59,7 @@ describe('config', () => {
   test('refuses a plain http site', () => expect(() => loadConfig({ ...env, WEB_ORIGIN: 'http://carteira.example' })).toThrow('WEB_ORIGIN'));
   test('refuses an invalid operator mnemonic', () => expect(() => loadConfig({ ...env, OPERATOR_MNEMONIC: 'a b c' })).toThrow('OPERATOR_MNEMONIC'));
   test('refuses a short key', () => expect(() => loadConfig({ ...env, DATA_KEY: 'a' })).toThrow());
+  // docker compose passes an unset optional variable as an empty string; the API must still start, with BrSwap off.
+  test('an empty BrSwap key or secret counts as unset', () =>
+    expect(loadConfig({ ...env, BRSWAP_API_KEY: '', BRSWAP_API_SECRET: '' })).toMatchObject({ brswapApiKey: undefined, brswapApiSecret: undefined }));
 });

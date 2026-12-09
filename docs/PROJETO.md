@@ -43,7 +43,7 @@ Situação em 4/12/2026: **código pronto e testado, ainda não implantado e nun
 | Operações da API documentadas | 75, em 66 caminhos |
 | Requisitos funcionais | 23 (RF-01 a RF-23) |
 | Decisões de arquitetura registradas | 26 (ADR-01 a ADR-26) |
-| Testes automatizados | 227 na API e 33 na carteira, todos passando (9/12/2026) |
+| Testes automatizados | 228 na API e 33 na carteira, todos passando (9/12/2026) |
 
 **Stack:** API em NestJS (Node 26, TypeScript) com PostgreSQL 17; carteira em Next.js 16 exportado como site estático, com a biblioteca LWK (Liquid Wallet Kit) da Blockstream; implantação com Docker e nginx; CI no GitHub Actions.
 
@@ -308,7 +308,7 @@ A lista completa, com alternativas e riscos aceitos, está na [seção 19 da ref
 
 ## 9. Qualidade: testes e verificações
 
-**Automatizados (última execução em 9/12/2026):** 227 testes na API, em 12 arquivos, e 33 na carteira, todos passando. A suíte da API rodou com PostgreSQL 17 local, em banco de teste descartável. Nenhuma vulnerabilidade conhecida nas dependências (último `npm audit` em 4/12/2026); os dois builds compilam.
+**Automatizados (última execução em 9/12/2026):** 228 testes na API, em 12 arquivos, e 33 na carteira, todos passando. A suíte da API rodou com PostgreSQL 17 local, em banco de teste descartável. Nenhuma vulnerabilidade conhecida nas dependências (último `npm audit` em 4/12/2026); os dois builds compilam.
 
 **Como os testes funcionam sem rede:** as transações Liquid são montadas e assinadas offline a partir de transações inventadas; um servidor Esplora local responde com um cabeçalho de bloco real; DePix App e Pix2DePix são imitados por simuladores que seguem a documentação deles. Os simuladores existem só nos testes.
 

@@ -26,6 +26,10 @@ services:
       SPONSOR_MAX_FEE_SATS: "${SPONSOR_MAX_FEE_SATS:-500}"
       SPONSOR_DAILY_SATS: "${SPONSOR_DAILY_SATS:-100000}"
       RATE_LIMIT_PER_MINUTE: "${RATE_LIMIT_PER_MINUTE:-120}"
+      # BrSwap partner keys; empty leaves the conversion off (routes answer 503).
+      BRSWAP_API_URL: "${BRSWAP_API_URL:-https://brswap.me/api/v1}"
+      BRSWAP_API_KEY: "${BRSWAP_API_KEY:-}"
+      BRSWAP_API_SECRET: "${BRSWAP_API_SECRET:-}"
     ports: ["127.0.0.1:3001:3001"]
     restart: unless-stopped
   web:
