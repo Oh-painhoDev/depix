@@ -55,7 +55,13 @@ describe('config', () => {
   test('accepts a live key over https', () => expect(loadConfig(env)).toMatchObject({ depixApiUrl: 'https://api.depixapp.com', minCents: 500 }));
   test('a sandbox key turns on the sandbox (owner request, 2026-12-04)', () => expect(loadConfig({ ...env, DEPIX_API_KEY: 'sk_test_example' })).toMatchObject({ depixSandbox: true }));
   test('refuses a key of another kind', () => expect(() => loadConfig({ ...env, DEPIX_API_KEY: 'pk_live_example' })).toThrow('DEPIX_API_KEY'));
-  test('refuses a missing key', () => expect(() => loadConfig({ ...env, DEPIX_API_KEY: undefined })).toThrow('DEPIX_API_KEY'));
+  // Owner request (2026-12-09): the server may run without a DePix App key; Pix deposit and withdrawal are then off.
+  test('without a DePix App key, Pix deposit and withdrawal are off', () =>
+    expect(loadConfig({ ...env, DEPIX_API_KEY: undefined, WEBHOOK_SECRET: undefined })).toMatchObject({ depixEnabled: false, depixSandbox: false, depixApiKey: undefined, webhookSecret: undefined }));
+  test('an empty DePix App key and secret count as unset', () =>
+    expect(loadConfig({ ...env, DEPIX_API_KEY: '', WEBHOOK_SECRET: '' })).toMatchObject({ depixEnabled: false }));
+  test('a DePix App key without its webhook secret is refused', () => expect(() => loadConfig({ ...env, WEBHOOK_SECRET: undefined })).toThrow('WEBHOOK_SECRET'));
+  test('a key turns Pix on', () => expect(loadConfig(env)).toMatchObject({ depixEnabled: true }));
   test('refuses a plain http site', () => expect(() => loadConfig({ ...env, WEB_ORIGIN: 'http://carteira.example' })).toThrow('WEB_ORIGIN'));
   test('refuses an invalid operator mnemonic', () => expect(() => loadConfig({ ...env, OPERATOR_MNEMONIC: 'a b c' })).toThrow('OPERATOR_MNEMONIC'));
   test('refuses a short key', () => expect(() => loadConfig({ ...env, DATA_KEY: 'a' })).toThrow());

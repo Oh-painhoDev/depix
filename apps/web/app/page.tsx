@@ -23,9 +23,11 @@ export default function Page() {
   const [wallet, setWallet] = useState<Wallet>();
   const [error, setError] = useState('');
   const [sandbox, setSandbox] = useState(false);
+  // Shown until the server says otherwise; an older server without the field keeps Pix on.
+  const [pix, setPix] = useState(true);
 
   useEffect(() => {
-    serverConfig().then((c) => setSandbox(c.sandbox), () => {});
+    serverConfig().then((c) => { setSandbox(c.sandbox); setPix(c.pix !== false); }, () => {});
     try { setBox(JSON.parse(localStorage.getItem(STORE) ?? 'null')); } catch { setBox(null); }
     import('lwk_wasm').then(setLwk, () => setError('Este navegador não conseguiu carregar a carteira.'));
   }, []);
@@ -34,7 +36,7 @@ export default function Page() {
   function body() {
     if (error) return <p role="alert" className="bad">{error}</p>;
     if (!lwk || box === undefined) return <p role="status">Carregando…</p>;
-    if (wallet) return <Home wallet={wallet} onLock={() => setWallet(undefined)} />;
+    if (wallet) return <Home wallet={wallet} pix={pix} onLock={() => setWallet(undefined)} />;
     if (box) return <Unlock box={box} onOpen={(w) => setWallet(openWallet(lwk, w))} onForget={() => { localStorage.removeItem(STORE); setBox(null); }} />;
     return <Setup lwk={lwk} onDone={(w, b) => { localStorage.setItem(STORE, JSON.stringify(b)); setBox(b); setWallet(w); }} />;
   }
@@ -123,7 +125,7 @@ function Unlock({ box, onOpen, onForget }: { box: Box; onOpen: (words: string) =
 
 type Screen = 'home' | 'deposit' | 'withdraw' | 'send' | 'receive' | 'merchant' | 'convert';
 
-function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
+function Home({ wallet, pix, onLock }: { wallet: Wallet; pix: boolean; onLock: () => void }) {
   const token = useRef('');
   const [screen, setScreen] = useState<Screen>('home');
   const [selected, setSelected] = useState<Operation>();
@@ -203,8 +205,9 @@ function Home({ wallet, onLock }: { wallet: Wallet; onLock: () => void }) {
         {chain && <p className="soft">L-BTC para taxas: {formatSats(chain.lbtc)}</p>}
         {chainError && <p role="alert" className="bad">{chainError}</p>}
         {chainStopped && <button className="alt" onClick={retryChain}>Tentar de novo</button>}
+        {!pix && <p className="soft">Depósito e saque por Pix não estão disponíveis neste servidor. Enviar, receber, converter e a área do comerciante funcionam normalmente.</p>}
         <div className="grid">
-          <button onClick={() => setScreen('deposit')}>Depositar</button><button onClick={() => setScreen('withdraw')}>Sacar</button>
+          {pix && <><button onClick={() => setScreen('deposit')}>Depositar</button><button onClick={() => setScreen('withdraw')}>Sacar</button></>}
           <button className="alt" onClick={() => setScreen('send')}>Enviar</button><button className="alt" onClick={() => setScreen('receive')}>Receber</button>
         </div>
         <button className="alt" style={{ marginTop: '.5rem', width: '100%' }} onClick={() => setScreen('convert')}>Converter para outra rede</button>

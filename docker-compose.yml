@@ -13,8 +13,9 @@ services:
       DATABASE_URL: "postgres://postgres:${DB_PASSWORD}@db:5432/depix"
       DATA_KEY: "${DATA_KEY:?}"
       HMAC_KEY: "${HMAC_KEY:?}"
-      WEBHOOK_SECRET: "${WEBHOOK_SECRET:?}"
-      DEPIX_API_KEY: "${DEPIX_API_KEY:?}"
+      # Optional: without the DePix App key the API runs with Pix deposit and withdrawal off.
+      WEBHOOK_SECRET: "${WEBHOOK_SECRET:-}"
+      DEPIX_API_KEY: "${DEPIX_API_KEY:-}"
       OPERATOR_MNEMONIC: "${OPERATOR_MNEMONIC:?}"
       WEB_ORIGIN: "${WEB_ORIGIN:?}"
       TRUST_PROXY: "1"

@@ -45,15 +45,27 @@ const attachmentBody = z.object({
  */
 @Controller('v1/admin/depixapp') @UseGuards(OperatorGuard)
 export class AdminDepixController {
-  constructor(@Inject(DEPIX_CLIENT) private depix: DepixAppClient, @Inject(CONFIG) private config: Config, @Inject(DB) private db: pg.Pool) {}
+  constructor(@Inject(DEPIX_CLIENT) private depix: DepixAppClient | null, @Inject(CONFIG) private config: Config, @Inject(DB) private db: pg.Pool) {}
+
+  /** Without DEPIX_API_KEY the panel has no DePix App account to show (Pix off, owner request 2026-12-09). */
+  private api(): DepixAppClient {
+    if (!this.depix) throw new Problem(503, 'not_configured', 'Chave da DePix App não configurada neste servidor');
+    return this.depix;
+  }
+
+  /** The client is resolved before depixCall, which would turn not_configured into a "try again" provider_unavailable. */
+  private call<T>(work: (api: DepixAppClient) => Promise<T>): Promise<T> {
+    const api = this.api();
+    return depixCall(() => work(api));
+  }
 
   /** Which key the server uses (only its prefix and last 4 characters) and whether DePix App agrees on the mode. */
   @Get('account')
   async account() {
-    const k = this.config.depixApiKey, mode = this.config.depixSandbox ? 'sandbox' : 'live';
+    const api = this.api(), k = this.config.depixApiKey!, mode = this.config.depixSandbox ? 'sandbox' : 'live';
     const keyHint = `${k.slice(0, 8)}…${k.slice(-4)}`;
     try {
-      const me = await this.depix.request(any, 'GET', '/api/me') as { is_live?: boolean };
+      const me = await api.request(any, 'GET', '/api/me') as { is_live?: boolean };
       return { mode, keyHint, me, matches: me.is_live === !this.config.depixSandbox };
     } catch (e) {
       // A wallet-only key has no merchant profile or merchant_read: that is a normal answer, not an error.
@@ -63,34 +75,34 @@ export class AdminDepixController {
   }
 
   @Get('verification')
-  verification() { return depixCall(() => this.depix.request(any, 'GET', '/api/verification')); }
+  verification() { return this.call((api) => api.request(any, 'GET', '/api/verification')); }
 
   @Post('verification') @HttpCode(200) @Roles('operator')
   async verify(@Req() r: OperatorRequest) {
-    const result = await depixCall(() => this.depix.request(any, 'POST', '/api/verification'));
+    const result = await this.call((api) => api.request(any, 'POST', '/api/verification'));
     await audit(this.db, { type: 'operator', id: r.operator.id }, 'depixapp.verification', null, {});
     return result;
   }
 
   @Get('webhook-logs')
-  logs() { return depixCall(() => this.depix.request(any, 'GET', '/api/webhook-logs')); }
+  logs() { return this.call((api) => api.request(any, 'GET', '/api/webhook-logs')); }
 
   @Get('webhook-logs/:id')
-  log(@Param('id') id: string) { return depixCall(() => this.depix.request(any, 'GET', `/api/webhook-logs/${ref(id)}`)); }
+  log(@Param('id') id: string) { return this.call((api) => api.request(any, 'GET', `/api/webhook-logs/${ref(id)}`)); }
 
   @Get('tickets')
   tickets(@Query('limit') limit?: string, @Query('offset') offset?: string) {
     const q = new URLSearchParams({ limit: String(parse(z.coerce.number().int().min(1).max(100), limit ?? 50)), offset: String(parse(z.coerce.number().int().min(0), offset ?? 0)) });
-    return depixCall(() => this.depix.request(any, 'GET', `/api/tickets?${q}`));
+    return this.call((api) => api.request(any, 'GET', `/api/tickets?${q}`));
   }
 
   @Get('tickets/:id')
-  ticket(@Param('id') id: string) { return depixCall(() => this.depix.request(any, 'GET', `/api/tickets/${ref(id)}`)); }
+  ticket(@Param('id') id: string) { return this.call((api) => api.request(any, 'GET', `/api/tickets/${ref(id)}`)); }
 
   @Post('tickets') @Roles('operator')
   async open(@Req() r: OperatorRequest, @Body() body: unknown) {
     const b = parse(ticketBody, body);
-    const out = await depixCall(() => this.depix.request(any, 'POST', '/api/tickets', b)) as { ticket?: { id?: string } };
+    const out = await this.call((api) => api.request(any, 'POST', '/api/tickets', b)) as { ticket?: { id?: string } };
     await audit(this.db, { type: 'operator', id: r.operator.id }, 'depixapp.ticket.open', null, { ticket: out.ticket?.id });
     return out;
   }
@@ -98,22 +110,22 @@ export class AdminDepixController {
   @Post('tickets/:id/messages') @Roles('operator')
   reply(@Param('id') id: string, @Body() body: unknown) {
     const b = parse(z.object({ body: z.string().trim().min(1).max(4000) }), body);
-    return depixCall(() => this.depix.request(any, 'POST', `/api/tickets/${ref(id)}/messages`, b));
+    return this.call((api) => api.request(any, 'POST', `/api/tickets/${ref(id)}/messages`, b));
   }
 
   /** The only route with a larger body limit (see app.ts). The file goes to DePix App support and is not kept here. */
   @Post('tickets/:id/attachments') @Roles('operator')
   attach(@Param('id') id: string, @Body() body: unknown) {
     const b = parse(attachmentBody, body);
-    return depixCall(() => this.depix.request(any, 'POST', `/api/tickets/${ref(id)}/attachments`, b));
+    return this.call((api) => api.request(any, 'POST', `/api/tickets/${ref(id)}/attachments`, b));
   }
 
   @Post('tickets/:id/close') @HttpCode(200) @Roles('operator')
-  close(@Param('id') id: string) { return depixCall(() => this.depix.request(any, 'POST', `/api/tickets/${ref(id)}/close`)); }
+  close(@Param('id') id: string) { return this.call((api) => api.request(any, 'POST', `/api/tickets/${ref(id)}/close`)); }
 
   @Post('tickets/:id/rating') @HttpCode(200) @Roles('operator')
   rate(@Param('id') id: string, @Body() body: unknown) {
     const b = parse(z.object({ rating: z.number().int().min(0).max(10) }).strict(), body);
-    return depixCall(() => this.depix.request(any, 'POST', `/api/tickets/${ref(id)}/rating`, b));
+    return this.call((api) => api.request(any, 'POST', `/api/tickets/${ref(id)}/rating`, b));
   }
 }
