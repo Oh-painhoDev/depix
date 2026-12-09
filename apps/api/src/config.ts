@@ -24,8 +24,9 @@ const schema = z.object({
   SPONSOR_DAILY_SATS: int(100_000),
   // BrSwap partner keys (conversions to other networks). Optional: without them the conversion route answers 503.
   BRSWAP_API_URL: z.url({ protocol: /^https$/ }).default('https://brswap.me/api/v1'),
-  BRSWAP_API_KEY: z.string().min(1).optional(),
-  BRSWAP_API_SECRET: z.string().min(1).optional(),
+  // docker compose passes an unset variable as '', which means "not configured" here.
+  BRSWAP_API_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
+  BRSWAP_API_SECRET: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(1).optional()),
   PORT: int(3001),
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
   LOG_LEVEL: z.enum(['debug', 'log', 'warn', 'error', 'fatal']).default('log'),

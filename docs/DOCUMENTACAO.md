@@ -781,7 +781,7 @@ Parar a API, preservar logs e banco, trocar segredos e acionar jurídico e encar
 | `HMAC_KEY` | Sim | | 64 hex; trocá-la zera a contagem diária por CPF |
 | `WEBHOOK_SECRET` | Sim | | Webhook Secret do DePix App |
 | `BRSWAP_API_URL` | Não | `https://brswap.me/api/v1` | API de parceiros da BrSwap (conversões para outras redes) |
-| `BRSWAP_API_KEY` | Não | | `X-API-Key` da conta de parceiro; sem ela (ou sem o secret) as rotas `/v1/brswap` respondem 503 |
+| `BRSWAP_API_KEY` | Não | | `X-API-Key` da conta de parceiro; sem ela (ou sem o secret) as rotas `/v1/brswap` respondem 503. Vazia conta como ausente, que é o que o `docker-compose.yml` repassa quando a variável não está no `.env` |
 | `BRSWAP_API_SECRET` | Não | | `X-API-Secret` da conta de parceiro, também a chave do webhook `X-BrSwap-Signature` |
 | `DEPIX_API_KEY` | Sim | | `sk_live_…` (produção) ou `sk_test_…` (sandbox, nada é pago) com `wallet_read` e `wallet_write`; para o painel mostrar conta e logs, também `merchant_read` |
 | `WEB_ORIGIN` | Sim | | `https://` da carteira (CORS) |
@@ -899,7 +899,7 @@ $env:TEST_DATABASE_URL = 'postgres://USUARIO:SENHA@127.0.0.1:5432/depix_test'; n
 
 | Arquivo | Execuções | Cobre |
 |---|---|---|
-| `apps/api/test/domain.test.ts` | 30 | CPF/CNPJ, chave Pix, endereço, cifragem, situações, configuração (inclusive `sk_test_`) |
+| `apps/api/test/domain.test.ts` | 31 | CPF/CNPJ, chave Pix, endereço, cifragem, situações, configuração (inclusive `sk_test_`) |
 | `apps/api/test/brswap.test.ts` | 9 | Cliente da BrSwap (cotação, ordem, estado, erros, contrato) e assinatura do webhook (janela de 5 min) |
 | `apps/api/test/brswap-routes.test.ts` | 5 | Rotas da conversão com Postgres embutido (PGlite) e BrSwap falsa: sessão, isolamento entre contas, recusa de destino, webhook assinado e não assinado |
 | `apps/api/test/api.test.ts` | 45 | Login, depósito, saque, limites, idempotência, concorrência, webhook (deduplicação, reenvio após falha, txid e motivos), `provider_busy`, conciliação, painel, auditoria |
@@ -915,7 +915,7 @@ $env:TEST_DATABASE_URL = 'postgres://USUARIO:SENHA@127.0.0.1:5432/depix_test'; n
 | `apps/web/test/wallet.test.ts` | 13 | Montagem e assinatura de saque, taxa explícita, troco do operador, endereço não confidencial, endereço fixo do comerciante |
 | `apps/web/test/sync.test.ts` | 6 | Sincronização contra Esplora em 429: erro tratado com `Retry-After`, poucas requisições, nada durante a pausa; espera entre tentativas |
 
-Contagens da última rodada (9/12/2026): **227 na API e 33 na carteira, todos passando**. `npm audit` sem vulnerabilidades (última verificação em 4/12/2026).
+Contagens da última rodada (9/12/2026): **228 na API e 33 na carteira, todos passando**. `npm audit` sem vulnerabilidades (última verificação em 4/12/2026).
 
 **Demo local** (`npm run demo`, [README](../README.md#demo-local)): API e carteira reais com os simuladores dos testes (inclusive o da DePix App, `test/fake-depixapp.ts`) e PGlite, sem chave nem rede. Conferido na tela em 4/12/2026: aba Conta DePix App e suporte (chave mascarada, verificação, ticket aberto e listado) e comerciante DePix App no sandbox (conexão com `sk_test_good`, cobrança Pix de R$ 49,90 simulada até Concluído, cobrança mensal com multa de 2% e juros de 1% e link `/c/prd_…`). Conferido em clone limpo (`npm ci` + `npm run demo`). Com `DEMO_ESPLORA_429=30`, a carteira saiu de "Sincronizando…", mostrou o erro com a próxima tentativa respeitando o `Retry-After`, parou após o limite com "Tentar de novo" e fez 20 requisições ao todo (4 rodadas de 5 em paralelo), sem laço.
 
@@ -1024,6 +1024,7 @@ Mais recente primeiro.
 
 | Data | Alteração |
 |---|---|
+| 9/12/2026 | `docker-compose.yml` repassa `BRSWAP_API_URL`, `BRSWAP_API_KEY` e `BRSWAP_API_SECRET` à API; `BRSWAP_API_KEY` e `BRSWAP_API_SECRET` vazias contam como ausentes, para a API iniciar com a conversão desligada (antes, a variável vazia impedia a API de subir) |
 | 9/12/2026 | Conversão para outra rede pela BrSwap (commit `48ccd3e`): cliente da API de parceiros com verificação de assinatura do webhook (`brswap.ts`); rotas `/v1/brswap/quote`, `/v1/brswap/orders` e `/v1/webhooks/brswap` (`brswap-routes.ts`); tabela `brswap_order` (migração 009); `BRSWAP_API_URL`, `BRSWAP_API_KEY` e `BRSWAP_API_SECRET` opcionais, sem elas as rotas respondem 503; carteira envia USDt Liquid (`wallet.prepare` aceita o ativo, padrão DePiX), tela Converter e conversão exata de valores decimais (`toBaseUnits`). Testes: 14 da BrSwap na API e 33 na carteira. Suíte da API: 227 testes passando em 9/12 com PostgreSQL local |
 | 7/12/2026 | Demo: opção `DEMO_DEPIX_API_KEY` (só `sk_test_`) para usar o sandbox real da DePix App no lugar do simulador |
 | 4/12/2026 | Branch `fix/robustez-e-demo` juntado ao `main` (pull request #1, CI com testes, build e imagens passando); `PROJETO.md` atualizado |
