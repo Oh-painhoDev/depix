@@ -42,8 +42,8 @@ Situação em 4/12/2026: **código pronto e testado, ainda não implantado e nun
 | Migrações do banco | 8 |
 | Operações da API documentadas | 75, em 66 caminhos |
 | Requisitos funcionais | 23 (RF-01 a RF-23) |
-| Decisões de arquitetura registradas | 26 (ADR-01 a ADR-26) |
-| Testes automatizados | 247 na API e 42 na carteira, todos passando (9/12/2026, na VPS) |
+| Decisões de arquitetura registradas | 27 (ADR-01 a ADR-27) |
+| Testes automatizados | 247 na API e 46 na carteira, todos passando (9/12/2026, na VPS) |
 
 **Stack:** API em NestJS (Node 26, TypeScript) com PostgreSQL 17; carteira em Next.js 16 exportado como site estático, com a biblioteca LWK (Liquid Wallet Kit); implantação com Docker e nginx; CI no GitHub Actions.
 
@@ -290,7 +290,7 @@ Todas as etapas ocorreram entre 2 e 4/12/2026.
 | 16 | **Comerciante PDV DePix** (9/12) | Conexão da chave `at_` de cada comerciante, matrícula da loja e cobranças Pix com status consultado na PDV DePix (migração 010) |
 | 17 | **Produção sem a chave da DePix App** (9/12) | A API sobe sem `DEPIX_API_KEY` e `WEBHOOK_SECRET`: depósito e saque Pix da pessoa física desligados (503 e escondidos na carteira), o resto funciona. Trabalho passa a rodar na VPS (testes em containers isolados) |
 | 18 | **Dois Esploras na carteira** (9/12) | O Esplora público da Blockstream respondeu 429 sem CORS em produção. A carteira passa a usar também o da `liquid.network`: se um falha, a mesma sincronização segue no outro, e o que falhou fica em pausa |
-| 19 | **Sem Blockstream, Esplora pelo próprio domínio** (9/12) | A pedido do responsável, a carteira consulta `carteira.painhodev.app/esplora/` e o servidor repassa à `liquid.network`, com cache e limite por visitante; o navegador só fala com o domínio da carteira e a API. A API também passa a usar a `liquid.network` |
+| 19 | **Sem Blockstream, Esplora pelo próprio domínio** (9/12) | A pedido do responsável, a carteira consulta `carteira.painhodev.app/esplora/` e o servidor repassa à `liquid.network`, com cache e limite por visitante; o navegador só fala com o domínio da carteira e a API. A API também passa a usar a `liquid.network`. Uma revisão adversarial no mesmo dia trocou a chave do limite por visitante pelo IP real (um cabeçalho inventado não conta mais) e acrescentou um teto geral |
 
 Cada etapa também está registrada no histórico de [DOCUMENTACAO.md](DOCUMENTACAO.md#22-histórico-de-alterações).
 
@@ -317,7 +317,7 @@ A lista completa, com alternativas e riscos aceitos, está na [seção 19 da ref
 
 ## 9. Qualidade: testes e verificações
 
-**Automatizados (última execução em 9/12/2026):** 247 testes na API, em 15 arquivos, e 42 na carteira, todos passando. A suíte da API rodou na VPS, em container com PostgreSQL 17 descartável e isolado da produção. Nenhuma vulnerabilidade conhecida nas dependências (último `npm audit` em 4/12/2026); os dois builds compilam.
+**Automatizados (última execução em 9/12/2026):** 247 testes na API, em 15 arquivos, e 46 na carteira, todos passando. A suíte da API rodou na VPS, em container com PostgreSQL 17 descartável e isolado da produção. Nenhuma vulnerabilidade conhecida nas dependências (último `npm audit` em 4/12/2026); os dois builds compilam.
 
 **Como os testes funcionam sem rede:** as transações Liquid são montadas e assinadas offline a partir de transações inventadas; um servidor Esplora local responde com um cabeçalho de bloco real; DePix App e Pix2DePix são imitados por simuladores que seguem a documentação deles. Os simuladores existem só nos testes.
 
