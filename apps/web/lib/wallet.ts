@@ -4,7 +4,13 @@ import type * as Lwk from 'lwk_wasm';
 export const ASSET = '02f22f8d9c76ab41661a2729e4752e2c5d1a263012141b86ea98af5472df5189';
 /** USDt on Liquid (BrSwap partner documentation). Only sends in this asset pass it explicitly. */
 export const USDT_ASSET = 'ce091c998b83c78bb71a632313ba3760f1763d9cfcffae02258ffa9865a37bd2';
-const ESPLORA = process.env.NEXT_PUBLIC_ESPLORA_URL || 'https://blockstream.info/liquid/api';
+/**
+ * Esploras tried in order: when one fails the same sync moves on to the next. The default is the wallet's own domain:
+ * nginx passes /esplora/ to the Liquid Esplora (scripts/csp.mjs), so the browser talks only to this domain and the API
+ * (owner request, 2026-12-09: no Blockstream). NEXT_PUBLIC_ESPLORA_URL takes one URL or path, or a comma-separated list.
+ */
+export const ESPLORAS = (process.env.NEXT_PUBLIC_ESPLORA_URL || '/esplora')
+  .split(',').map((u) => u.trim()).filter(Boolean);
 
 const normalize = (words: string) => words.trim().toLowerCase().split(/\s+/).join(' ');
 
@@ -57,7 +63,18 @@ function gate(base: string) {
       if (wait > 0) throw new SyncError('A rede Liquid pediu uma pausa', wait);
       if (entry.active === 0) throw new SyncError('Consulta cancelada');
       const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-      const res = await original(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
+      let res: Response;
+      try {
+        res = await original(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
+      } catch (e) {
+        // A 429 without CORS headers reaches the browser as a bare network error, with no status or Retry-After to read.
+        // Treated as a pause, or the scan keeps asking an Esplora that is refusing us.
+        if (!init?.signal?.aborted) {
+          entry.until = Math.max(entry.until, Date.now() + DEFAULT_PAUSE_MS);
+          entry.onPause.forEach((f) => f(DEFAULT_PAUSE_MS));
+        }
+        throw e;
+      }
       if (res.status === 429 || res.status === 503) {
         const ms = retryAfter(res.headers.get('retry-after'));
         entry.until = Math.max(entry.until, Date.now() + ms);
@@ -69,7 +86,7 @@ function gate(base: string) {
   return g;
 }
 
-export function openWallet(lwk: typeof Lwk, input: string, esplora = ESPLORA) {
+export function openWallet(lwk: typeof Lwk, input: string, esplora: string | string[] = ESPLORAS) {
   const net = lwk.Network.mainnet();
   let mnemonic: Lwk.Mnemonic;
   try { mnemonic = new lwk.Mnemonic(normalize(input)); } catch { throw new Error('Palavras inválidas'); }
@@ -77,11 +94,40 @@ export function openWallet(lwk: typeof Lwk, input: string, esplora = ESPLORA) {
   const signer = new lwk.Signer(mnemonic, net);
   const wollet = new lwk.Wollet(net, signer.wpkhSlip77Descriptor());
   const policy = net.policyAsset().toString();
-  // The default client scans one address at a time and takes about 20 s on a new wallet.
-  const client = new lwk.EsploraClient(net, esplora, false, 5, false);
-  const g = gate(esplora);
+  const urls = typeof esplora === 'string' ? [esplora] : esplora;
+  if (!urls.length) throw new Error('Nenhum Esplora configurado');
+  /**
+   * Built at the first sync or broadcast, so opening a wallet needs no network address. A path such as /esplora is
+   * on the page's own domain; LWK needs the whole address. The default client scans one address at a time and takes
+   * about 20 s on a new wallet.
+   */
+  let clients: { client: Lwk.EsploraClient; g: ReturnType<typeof gate> }[] | undefined;
+  const esploras = () => (clients ??= urls
+    .map((u) => (u.startsWith('/') ? new URL(u, globalThis.location?.href).href : u))
+    .map((url) => ({ client: new lwk.EsploraClient(net, url, false, 5, false), g: gate(url) })));
+  /** The Esplora that answered last: the next batch starts there. */
+  let current = 0;
+  /**
+   * Runs one batch on each Esplora in turn, from the one that answered last, until one succeeds. A paused Esplora
+   * costs no request. When all fail, the error carries the shortest pause any of them asked for.
+   */
+  async function onAny<T>(work: (client: Lwk.EsploraClient) => Promise<T>, timeoutMs: number): Promise<T> {
+    const pool = esploras();
+    const errors: unknown[] = [];
+    for (let i = 0; i < pool.length; i++) {
+      const k = (current + i) % pool.length;
+      try {
+        const out = await guarded(pool[k].g, () => work(pool[k].client), timeoutMs);
+        current = k;
+        return out;
+      } catch (e) { errors.push(e); }
+    }
+    const waits = errors.flatMap((e) => (e instanceof SyncError && e.retryAfterMs ? [e.retryAfterMs] : []));
+    if (waits.length) throw new SyncError('A rede Liquid pediu uma pausa', Math.min(...waits));
+    throw errors[errors.length - 1];
+  }
   /** Runs one request batch through the gate: it ends on success, timeout, error or the first 429. */
-  async function guarded<T>(work: () => Promise<T>, timeoutMs: number): Promise<T> {
+  async function guarded<T>(g: ReturnType<typeof gate>, work: () => Promise<T>, timeoutMs: number): Promise<T> {
     const wait = g.until - Date.now();
     if (wait > 0) throw new SyncError('A rede Liquid pediu uma pausa', wait);
     let timer: ReturnType<typeof setTimeout> | undefined, onPause: ((ms: number) => void) | undefined;
@@ -145,14 +191,14 @@ export function openWallet(lwk: typeof Lwk, input: string, esplora = ESPLORA) {
       txid: t.txid().toString(), confirmed: t.height() !== undefined, depix: of(t.balance(), ASSET),
     })),
     async sync() {
-      const update = await guarded(() => client.fullScan(wollet), SYNC_TIMEOUT_MS);
+      const update = await onAny((client) => client.fullScan(wollet), SYNC_TIMEOUT_MS);
       if (update) wollet.applyUpdate(update);
     },
     /** Counts a transaction before the network reports it. */
     track(hex: string) { wollet.applyTransaction(lwk.Transaction.fromString(hex)); },
     /** Safe to repeat: the same transaction can only be spent once. */
     async broadcast(hex: string) {
-      await guarded(() => client.broadcastTx(lwk.Transaction.fromString(hex)), REQUEST_TIMEOUT_MS * 2);
+      await onAny((client) => client.broadcastTx(lwk.Transaction.fromString(hex)), REQUEST_TIMEOUT_MS * 2);
       // The next sync shows it anyway.
       try { this.track(hex); } catch { /* already known */ }
     },

@@ -20,7 +20,7 @@ services:
       WEB_ORIGIN: "${WEB_ORIGIN:?}"
       TRUST_PROXY: "1"
       # Optional; the defaults are the ones in apps/api/src/config.ts.
-      ESPLORA_URL: "${ESPLORA_URL:-https://blockstream.info/liquid/api}"
+      ESPLORA_URL: "${ESPLORA_URL:-https://liquid.network/api}"
       P2D_API_URL: "${P2D_API_URL:-https://apiv2.pix2depix.com}"
       P2D_TIMEOUT_MS: "${P2D_TIMEOUT_MS:-12000}"
       P2D_RATE_LIMIT_PER_MINUTE: "${P2D_RATE_LIMIT_PER_MINUTE:-100}"
@@ -38,10 +38,12 @@ services:
       context: .
       dockerfile: apps/web/Dockerfile
       # Baked into the static files at build time: changing them needs a new build.
-      # The browser calls this Esplora directly, so it must be public and https (the API's may be internal).
       args:
         NEXT_PUBLIC_API_URL: "${API_URL:?}"
-        NEXT_PUBLIC_ESPLORA_URL: "${NEXT_PUBLIC_ESPLORA_URL:-https://blockstream.info/liquid/api}"
+        # The wallet asks its own domain (/esplora/) and nginx passes it to ESPLORA_UPSTREAM, so the browser talks
+        # only to the wallet domain and the API. A list (comma-separated) is tried in order.
+        NEXT_PUBLIC_ESPLORA_URL: "${NEXT_PUBLIC_ESPLORA_URL:-/esplora}"
+        ESPLORA_UPSTREAM: "${ESPLORA_UPSTREAM:-https://liquid.network/api}"
     ports: ["127.0.0.1:3000:80"]
     restart: unless-stopped
 volumes: { db: {} }
